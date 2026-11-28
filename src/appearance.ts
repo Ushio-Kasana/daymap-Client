@@ -371,12 +371,16 @@ export function customThemeGradient(theme: CustomTheme): string {
   const dx = Math.sin(radians);
   const dy = -Math.cos(radians);
   const sorted = [...colours].sort((left, right) => left.position - right.position);
+  // The blur slider softens the blobs themselves, not just the pixels: at 0
+  // each colour keeps a crisp edge, at 50 they fade into one another. Blurring
+  // a set of already-soft radial gradients did nothing visible.
+  const feather = Math.round(58 + clamp(theme.blur, 0, 50) * 0.42);
   const blobs = sorted.map((stop, index) => {
     const offset = (clamp(stop.position, 0, 100) - 50) * 0.92;
     const x = clamp(50 + dx * offset, -12, 112);
     const y = clamp(50 + dy * offset, -12, 112);
     const radius = 58 + (index % 3) * 8;
-    return `radial-gradient(${radius}% ${radius}% at ${x.toFixed(1)}% ${y.toFixed(1)}%, ${stop.colour} 0%, ${stop.colour}00 70%)`;
+    return `radial-gradient(${radius}% ${radius}% at ${x.toFixed(1)}% ${y.toFixed(1)}%, ${stop.colour} 0%, ${stop.colour}00 ${feather}%)`;
   });
   const sweep = sorted.map((stop) => stop.colour).join(", ");
   return `${blobs.join(", ")}, linear-gradient(${angle}deg, ${sweep})`;

@@ -32,6 +32,34 @@ finished, add it to `CHANGELOG.md` under `[Unreleased]` and tick it off here.
 - [x] Update the build workflow, installer naming, README download table and update
   download labels for the expanded matrix.
 
+## Phone and mobile (2026-11-28)
+
+- [ ] **Updates on an iPhone.** The app never installs an update on a phone. When a
+  newer release exists, ask whether to open the download page and, if the answer is yes,
+  take the user there. Do not explain how to sideload — anyone running the phone build
+  already does that.
+- [ ] **Android APK.** Build a test APK so the Android side can be tried before the
+  mobile release; iOS is the only mobile target that has been exercised so far.
+- [ ] **Face ID instead of Touch ID on an iPhone.** The unlock switch says "Require
+  Touch ID" on a phone, where the device offers Face ID. Name the biometric the device
+  actually has, prompt with it, and keep the saved session in the iOS keychain.
+- [ ] **Share configuration between devices.** From one device, **Send config** scans the
+  local network; on the other, **Receive config** picks it up and asks before applying.
+  The theme, colours, class and teacher names, display name and picture travel; nothing
+  from Daymap itself does. Works between phones and laptops alike.
+- [ ] **Export and import configuration as a file.** The same payload as a `.json` file,
+  for devices that aren't on the same network.
+- [ ] **Landscape phone uses the laptop layout.** A phone on its side has a
+  laptop-shaped screen, so it should get the sidebar and two-pane layout rather than the
+  phone arrangement.
+
+All six are implemented and build (`npm run build`, `cargo check`, the iOS IPA and the
+Android APK), and they are written up under `[Unreleased]` in `CHANGELOG.md`, with the phone
+build steps and the new features in `README.md`. A current macOS build was made on
+2026-11-28 for trying configuration sharing between the laptop and a phone. None has been
+tried on a device yet: Face ID, the local-network prompt, an update prompt, and rotating a
+phone are still unverified. Tick them off once the phone build is used for real.
+
 ## Features
 
 - [x] **Class notes and class overview.** Make classes clickable to open a class overview,

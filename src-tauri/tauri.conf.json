@@ -40,6 +40,12 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "android": {
+      "minSdkVersion": 24
+    },
+    "iOS": {
+      "minimumSystemVersion": "15.0"
+    },
     "macOS": {
       "dmg": {
         "background": "assets/dmg-background.png",

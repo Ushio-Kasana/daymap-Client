@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorText, invoke, isTauri } from "../api";
+import { errorText, invoke, isTauri, listen } from "../api";
+import {
+  cancelShare,
+  exportConfig,
+  parseConfig,
+  receiveConfig,
+  sendConfig,
+  type ReceivedConfig,
+} from "../configShare";
 import { displayName, schoolLabel } from "../dates";
 import { Icon, type IconName } from "../icons";
 import {
   MAIN_SECTIONS,
+  OVERVIEW_STAT_OPTIONS,
   classKey,
   emptyLocalProfile,
   isDefaultLocalProfile,
@@ -29,6 +38,7 @@ import type {
   LocalProfile,
   MainSection,
   MessagePerson,
+  OverviewStat,
   OverdueSettings,
   Section,
 } from "../types";
@@ -51,6 +61,7 @@ import {
 } from "../appearance";
 import { readBackgroundImage, readProfilePhoto } from "../profilePhoto";
 import { installHint, type UpdaterController } from "../updater";
+import { useNarrowScreen } from "../useNarrowScreen";
 import { ColourSwatches } from "./ColourSwatches";
 
 const SECTION_META: Record<MainSection, { label: string; icon: IconName }> = {
@@ -59,6 +70,20 @@ const SECTION_META: Record<MainSection, { label: string; icon: IconName }> = {
   messages: { label: "Messages", icon: "messages" },
   notices: { label: "Notices", icon: "notices" },
   timetable: { label: "Timetable", icon: "timetable" },
+};
+
+const OVERVIEW_STAT_LABELS: Record<OverviewStat, string> = {
+  dueSoon: "Due soon",
+  overdue: "Overdue",
+  unread: "Unread",
+  notices: "Notices",
+};
+
+const OVERVIEW_STAT_COPY: Record<OverviewStat, string> = {
+  dueSoon: "Tasks due in the next seven days.",
+  overdue: "Tasks Daymap lists as overdue.",
+  unread: "Messages you have not opened yet.",
+  notices: "School bulletins and announcements.",
 };
 
 const START_PAGES: Array<{ id: Section; label: string }> = [
@@ -71,6 +96,9 @@ interface SettingsProps {
   /// Settings shows the account and app controls; appearance holds the local
   /// profile, colours, themes and backgrounds.
   mode?: "settings" | "appearance";
+  /// On a phone Appearance lives inside Settings, so the page offers a switch
+  /// between the two halves instead of a separate tab.
+  onMode?: (mode: "settings" | "appearance") => void;
   user: DaymapUser;
   demo: boolean;
   refreshMinutes: number;
@@ -90,6 +118,7 @@ interface SettingsProps {
 
 export function Settings({
   mode = "settings",
+  onMode,
   user,
   demo,
   refreshMinutes,
@@ -129,7 +158,16 @@ export function Settings({
   const backgroundInput = useRef<HTMLInputElement>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [backgroundError, setBackgroundError] = useState<string | null>(null);
+  // The biometric the device actually has, so the unlock switch says Face ID on
+  // an iPhone and Touch ID on a Mac.
+  const [biometry, setBiometry] = useState<"face" | "touch" | "other">("other");
+  const [shareBusy, setShareBusy] = useState<"send" | "receive" | null>(null);
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [incoming, setIncoming] = useState<ReceivedConfig | null>(null);
+  const importInput = useRef<HTMLInputElement>(null);
   const appearance = mode === "appearance";
+  const narrow = useNarrowScreen();
   const backgroundActive = Boolean(
     localProfile.background || localProfile.backgroundImage,
   );
@@ -255,8 +293,15 @@ export function Settings({
   const installHelp = available
     ? installHint(updater.platform, Boolean(available.downloadName))
     : installHint(updater.platform);
-  const showTouchId = updater.platform === "macos" && isTauri() && !demo;
+  const showTouchId =
+    (updater.platform === "macos" || updater.platform === "ios") &&
+    isTauri() &&
+    !demo;
   const showCaching = isTauri() && !demo;
+  const showSharing = isTauri() && !demo;
+  const biometricName =
+    biometry === "face" ? "Face ID" : biometry === "touch" ? "Touch ID" : "biometrics";
+  const keychainName = updater.platform === "ios" ? "iPhone" : "macOS";
   const classOptions = useMemo(() => {
     const options = new Set<string>();
     for (const task of tasks) {
@@ -442,6 +487,63 @@ export function Settings({
   useEffect(() => {
     if (!showTouchId) return;
     let cancelled = false;
+    void invoke<string>("biometry_kind")
+      .then((kind) => {
+        if (cancelled) return;
+        setBiometry(kind === "face" ? "face" : kind === "touch" ? "touch" : "other");
+      })
+      .catch(() => {
+        // Keep the neutral wording rather than guessing the biometric.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTouchId]);
+
+  // A configuration arriving from another device is held here until the user
+  // says Apply, so a stray announcement cannot overwrite their setup.
+  useEffect(() => {
+    if (!showSharing) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    void (async () => {
+      const offReceived = await listen<{ payload: string; from: string }>(
+        "config-share-received",
+        (event) => {
+          if (disposed) return;
+          setShareBusy(null);
+          try {
+            const profile = parseConfig(event.payload.payload);
+            setIncoming({ profile, from: event.payload.from });
+            setShareStatus(`Received a configuration from ${event.payload.from}.`);
+            setShareError(null);
+          } catch (cause) {
+            setShareStatus(null);
+            setShareError(errorText(cause));
+          }
+        },
+      );
+      const offFailed = await listen<string>("config-share-failed", (event) => {
+        if (disposed) return;
+        setShareBusy(null);
+        setShareStatus(null);
+        setShareError(event.payload);
+      });
+      const offFinished = await listen("config-share-finished", () => {
+        if (disposed) return;
+        setShareBusy((busy) => (busy === "receive" ? null : busy));
+      });
+      unlisteners.push(offReceived, offFailed, offFinished);
+    })();
+    return () => {
+      disposed = true;
+      for (const off of unlisteners) off();
+    };
+  }, [showSharing]);
+
+  useEffect(() => {
+    if (!showTouchId) return;
+    let cancelled = false;
     void invoke<boolean>("touch_id_enabled")
       .then((enabled) => {
         if (!cancelled) setTouchIdEnabled(enabled);
@@ -498,6 +600,71 @@ export function Settings({
       setCacheSettingsError(errorText(cause));
     } finally {
       setCacheSettingsBusy(false);
+    }
+  };
+
+  const sendConfiguration = async () => {
+    if (shareBusy) return;
+    setShareBusy("send");
+    setShareError(null);
+    setShareStatus("Looking for another device on your Wi-Fi…");
+    try {
+      const address = await sendConfig(localProfile);
+      setShareStatus(`Configuration sent to ${address}.`);
+    } catch (cause) {
+      setShareStatus(null);
+      setShareError(errorText(cause));
+    } finally {
+      setShareBusy(null);
+    }
+  };
+
+  const receiveConfiguration = async () => {
+    if (shareBusy) return;
+    setShareBusy("receive");
+    setShareError(null);
+    setShareStatus("Listening for a device sending its configuration…");
+    try {
+      await receiveConfig();
+    } catch (cause) {
+      setShareBusy(null);
+      setShareStatus(null);
+      setShareError(errorText(cause));
+    }
+  };
+
+  const stopSharing = () => {
+    void cancelShare().catch(() => {});
+    setShareBusy(null);
+    setShareStatus(null);
+  };
+
+  const applyIncoming = () => {
+    if (!incoming) return;
+    onLocalProfileChange(incoming.profile);
+    setIncoming(null);
+    setShareStatus(`Applied the configuration from ${incoming.from}.`);
+  };
+
+  const exportConfiguration = async () => {
+    setShareError(null);
+    try {
+      const path = await exportConfig(localProfile);
+      setShareStatus(`Saved to ${path}`);
+    } catch (cause) {
+      setShareError(errorText(cause));
+    }
+  };
+
+  const importConfiguration = async (file?: File) => {
+    if (!file) return;
+    setShareError(null);
+    try {
+      const profile = parseConfig(await file.text());
+      onLocalProfileChange(profile);
+      setShareStatus("Configuration imported from the file.");
+    } catch (cause) {
+      setShareError(errorText(cause));
     }
   };
 
@@ -562,6 +729,33 @@ export function Settings({
     <div
       className={`settings-page ${appearance ? "appearance-mode" : "settings-mode"}`}
     >
+      {narrow && onMode && (
+        <div
+          className="segmented settings-mode-switch"
+          role="tablist"
+          aria-label="Settings sections"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!appearance}
+            className={`segment ${appearance ? "" : "active"}`}
+            onClick={() => onMode("settings")}
+          >
+            Settings
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={appearance}
+            className={`segment ${appearance ? "active" : ""}`}
+            onClick={() => onMode("appearance")}
+          >
+            Appearance
+          </button>
+        </div>
+      )}
+
       <section className="settings-card profile-card">
         <div className="settings-profile-row">
           <div
@@ -1211,6 +1405,33 @@ export function Settings({
             <option value="small">Small</option>
             <option value="medium">Medium</option>
             <option value="large">Large</option>
+            <option value="xlarge">Extra large</option>
+          </select>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Font</strong>
+            <span>
+              Dyslexia-friendly uses Atkinson Hyperlegible with looser letter and word
+              spacing.
+            </span>
+          </div>
+          <select
+            className="settings-select"
+            value={localProfile.font}
+            aria-label="Font"
+            onChange={(event) =>
+              onLocalProfileChange({
+                ...localProfile,
+                font: event.target.value as LocalProfile["font"],
+              })
+            }
+          >
+            <option value="system">System</option>
+            <option value="rounded">Rounded</option>
+            <option value="serif">Serif</option>
+            <option value="mono">Monospace</option>
+            <option value="dyslexia">Dyslexia-friendly</option>
           </select>
         </div>
         <div className="settings-row">
@@ -1255,6 +1476,54 @@ export function Settings({
             <span />
           </button>
         </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Overview cards</span>
+          {localProfile.overviewStats.length < OVERVIEW_STAT_OPTIONS.length && (
+            <span>
+              {localProfile.overviewStats.length} of {OVERVIEW_STAT_OPTIONS.length}
+            </span>
+          )}
+        </div>
+        <p className="settings-copy">
+          Choose which summary cards sit at the top of Overview. All four are on by
+          default, and the cards keep this order whichever are shown.
+        </p>
+        {OVERVIEW_STAT_OPTIONS.map((stat) => {
+          const shown = localProfile.overviewStats.includes(stat);
+          return (
+            <div className="settings-row" key={stat}>
+              <div>
+                <strong>{OVERVIEW_STAT_LABELS[stat]}</strong>
+                <span>{OVERVIEW_STAT_COPY[stat]}</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={shown}
+                aria-label={`Show ${OVERVIEW_STAT_LABELS[stat]} card`}
+                className={`settings-switch ${shown ? "on" : ""}`}
+                onClick={() =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    // Rebuilt in the fixed card order, so turning one back on
+                    // puts it where it belongs instead of at the end.
+                    overviewStats: shown
+                      ? localProfile.overviewStats.filter((entry) => entry !== stat)
+                      : OVERVIEW_STAT_OPTIONS.filter(
+                          (entry) =>
+                            entry === stat || localProfile.overviewStats.includes(entry),
+                        ),
+                  })
+                }
+              >
+                <span />
+              </button>
+            </div>
+          );
+        })}
       </section>
 
       <section className="settings-card appearance-only">
@@ -2039,23 +2308,23 @@ export function Settings({
             <span>Unlock</span>
           </div>
           <p className="settings-copy">
-            Choose whether reopening Daymap asks for your fingerprint, when available, before
-            restoring the saved session. This is on by default.
+            Choose whether reopening Daymap asks for {biometricName} before restoring the
+            saved session. This is on by default.
           </p>
           <div className="settings-row">
             <div>
-              <strong>Require Touch ID</strong>
+              <strong>Require {biometricName}</strong>
               <span>
                 {touchIdEnabled
-                  ? "Daymap asks for Touch ID, or your Mac password as a fallback, when reopening."
-                  : "Daymap opens your saved session without the fingerprint prompt."}
+                  ? `Daymap asks for ${biometricName}, or your ${updater.platform === "ios" ? "passcode" : "Mac password"} as a fallback, when reopening.`
+                  : `Daymap opens your saved session without the ${biometricName} prompt.`}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={touchIdEnabled}
-              aria-label="Require Touch ID"
+              aria-label={`Require ${biometricName}`}
               className={`touch-id-switch ${touchIdEnabled ? "on" : ""}`}
               onClick={() => void toggleTouchId()}
               disabled={touchIdBusy}
@@ -2072,7 +2341,152 @@ export function Settings({
             <Icon name="info" size={13} />
             <span>
               This is an app unlock, not extra keychain encryption. Your saved Daymap tokens
-              stay in the macOS keychain.
+              stay in the {keychainName} keychain.
+            </span>
+          </div>
+        </section>
+      )}
+
+      {showSharing && (
+        <section className="settings-card">
+          <div className="settings-card-title">
+            <span>Share configuration</span>
+          </div>
+          <p className="settings-copy">
+            Send the theme, colours, class and teacher names, display name and picture from
+            this device to another one running Daymap on the same Wi-Fi. A file does the same
+            job when the devices aren&apos;t on the same network. Nothing from Daymap itself
+            travels either way.
+          </p>
+          <div className="settings-row">
+            <div>
+              <strong>Send to another device</strong>
+              <span>Finds a device showing Receive, then sends this device&apos;s setup.</span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void sendConfiguration()}
+              disabled={shareBusy !== null}
+            >
+              {shareBusy === "send" ? (
+                <span className="spinner" />
+              ) : (
+                <Icon name="external" size={14} />
+              )}
+              <span>{shareBusy === "send" ? "Looking…" : "Send configuration"}</span>
+            </button>
+          </div>
+          <div className="settings-row">
+            <div>
+              <strong>Receive from another device</strong>
+              <span>Listens on your Wi-Fi and asks before replacing anything here.</span>
+            </div>
+            {shareBusy === "receive" ? (
+              <button type="button" className="secondary-button" onClick={stopSharing}>
+                <Icon name="close" size={14} />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => void receiveConfiguration()}
+                disabled={shareBusy !== null}
+              >
+                <Icon name="download" size={14} />
+                <span>Receive configuration</span>
+              </button>
+            )}
+          </div>
+          {incoming && (
+            <div className="settings-update-available">
+              <div className="settings-update-heading">
+                <div>
+                  <strong>Configuration from {incoming.from}</strong>
+                  <span>
+                    Applying it replaces the colours, names and picture set on this device.
+                  </span>
+                </div>
+                <div className="session-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => {
+                      setIncoming(null);
+                      setShareStatus(null);
+                    }}
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-button"
+                    onClick={applyIncoming}
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="settings-row">
+            <div>
+              <strong>Export to a file</strong>
+              <span>Saves a JSON file you can move to another device.</span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => void exportConfiguration()}
+            >
+              <Icon name="archive" size={14} />
+              <span>Export</span>
+            </button>
+          </div>
+          <div className="settings-row">
+            <div>
+              <strong>Import from a file</strong>
+              <span>Applies a configuration exported on another device.</span>
+            </div>
+            <div className="profile-photo-controls">
+              <input
+                ref={importInput}
+                type="file"
+                accept="application/json,.json"
+                className="profile-photo-input"
+                onChange={(event) => {
+                  void importConfiguration(event.target.files?.[0]);
+                  event.target.value = "";
+                }}
+                aria-label="Choose a configuration file"
+              />
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => importInput.current?.click()}
+              >
+                <Icon name="download" size={14} />
+                <span>Choose file</span>
+              </button>
+            </div>
+          </div>
+          {shareStatus && (
+            <p className="settings-update-status">
+              <Icon name="check" size={13} />
+              <span>{shareStatus}</span>
+            </p>
+          )}
+          {shareError && (
+            <p className="settings-update-error" role="alert">
+              {shareError}
+            </p>
+          )}
+          <div className="settings-note">
+            <Icon name="info" size={13} />
+            <span>
+              A configuration is only ever sent to the device you choose, and only replaces
+              the local setup — your Daymap account is untouched.
             </span>
           </div>
         </section>
@@ -2113,7 +2527,9 @@ export function Settings({
                     ? "Downloading to your Downloads folder."
                     : updater.opening
                       ? "Opening the installer. Daymap will quit."
-                      : "Download and open the installer from here."}
+                      : updater.mobile
+                        ? "Open the download page in your browser to get it."
+                        : "Download and open the installer from here."}
                 </span>
               </div>
               <button

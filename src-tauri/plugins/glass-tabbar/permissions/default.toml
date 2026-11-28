@@ -1,0 +1,5 @@
+[default]
+description = """
+Lets the app draw and update the native iOS tab bar.
+"""
+permissions = ["allow-update", "allow-hide"]

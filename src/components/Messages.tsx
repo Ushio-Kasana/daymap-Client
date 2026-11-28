@@ -23,6 +23,8 @@ import type {
   MessageFolder,
   MessagePerson,
 } from "../types";
+import { useNarrowScreen } from "../useNarrowScreen";
+import type { OverviewOpen } from "./Overview";
 import { ColourSwatches } from "./ColourSwatches";
 import { SenderLabel } from "./SenderLabel";
 
@@ -41,6 +43,8 @@ interface Attachment {
 interface MessagesProps {
   dashboard: Dashboard;
   demo: boolean;
+  /// A summary card or an Overview row asking for the inbox, or one message.
+  focus?: OverviewOpen | null;
   obtaining: boolean;
   onMarkRead: (messageId: number) => void;
   onRefresh: () => void;
@@ -51,6 +55,7 @@ interface MessagesProps {
 export function Messages({
   dashboard,
   demo,
+  focus,
   obtaining,
   onMarkRead,
   onRefresh,
@@ -61,11 +66,21 @@ export function Messages({
   const [folderId, setFolderId] = useState("1");
   const [folderMessages, setFolderMessages] = useState<DaymapMessage[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const narrow = useNarrowScreen();
   const [query, setQuery] = useState("");
   const [loadingFolder, setLoadingFolder] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
+
+  // A message tapped on Overview opens straight away, from the inbox, on both
+  // the two-screen phone layout and the side-by-side desktop one.
+  useEffect(() => {
+    if (!focus) return;
+    if (focus.kind !== "message" && focus.kind !== "messages") return;
+    setFolderId("1");
+    setSelectedId(focus.kind === "message" ? focus.id : null);
+  }, [focus]);
   const [composeRecipients, setComposeRecipients] = useState<MessagePerson[]>([]);
   const [peopleFor, setPeopleFor] = useState<DaymapMessage | null>(null);
   // The People list is built from cached contacts, so it only exists while
@@ -153,13 +168,21 @@ export function Messages({
   const currentFolder =
     availableFolders.find((folder) => folder.id === folderId) ?? availableFolders[0];
 
+  // On a phone the list and the message are separate screens, so nothing is
+  // opened until the user taps a message.
   useEffect(() => {
     if (folderId !== "1") return;
+    if (narrow) {
+      if (selectedId !== null && !dashboard.messages.some((message) => message.id === selectedId)) {
+        setSelectedId(null);
+      }
+      return;
+    }
     if (selectedId !== null && dashboard.messages.some((message) => message.id === selectedId)) {
       return;
     }
     setSelectedId(dashboard.messages[0]?.id ?? null);
-  }, [dashboard.messages, folderId, selectedId]);
+  }, [dashboard.messages, folderId, selectedId, narrow]);
 
   useEffect(() => {
     if (demo || !selectedMessage || selectedMessage.read) return;
@@ -227,7 +250,11 @@ export function Messages({
   if (folderId === "10") emptyIcon = "mail";
 
   return (
-    <div className={`messages-layout message-preview-${profile.messagePreview}`}>
+    <div
+      className={`messages-layout message-preview-${profile.messagePreview} ${
+        selectedMessage ? "show-detail" : ""
+      }`}
+    >
       <section className="message-list-panel">
         <div className="message-controls">
           <div className="message-search-row">
@@ -365,6 +392,16 @@ export function Messages({
       </section>
 
       <section className="message-detail-panel">
+        {selectedMessage && (
+          <button
+            type="button"
+            className="mobile-back"
+            onClick={() => setSelectedId(null)}
+          >
+            <Icon name="left" size={15} />
+            <span>All messages</span>
+          </button>
+        )}
         {selectedMessage ? (
           <MessageDetail
             message={selectedMessage}

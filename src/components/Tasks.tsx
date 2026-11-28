@@ -36,6 +36,8 @@ import type {
   TaskGrouping,
   TaskSort,
 } from "../types";
+import { useNarrowScreen } from "../useNarrowScreen";
+import type { OverviewOpen } from "./Overview";
 import { ColourSwatches } from "./ColourSwatches";
 
 type TaskFilter = TaskFilterId;
@@ -66,6 +68,7 @@ interface TaskGroup {
 
 export function Tasks({
   dashboard,
+  focus,
   obtaining,
   overdueSettings,
   onOverdueSettingsChange,
@@ -74,6 +77,8 @@ export function Tasks({
   onProfileChange,
 }: {
   dashboard: Dashboard;
+  /// A summary card or an Overview row asking for a filter or one task.
+  focus?: OverviewOpen | null;
   obtaining: boolean;
   overdueSettings: OverdueSettings;
   onOverdueSettingsChange: (settings: OverdueSettings) => void;
@@ -91,7 +96,21 @@ export function Tasks({
     profile.taskSaveView ? profile.taskGrouping : "date",
   );
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const narrow = useNarrowScreen();
+
+  // Overview links straight into a filter, or into one task from "Up next".
+  // "All" is used for a single task so it is in the list whatever the tab.
+  useEffect(() => {
+    if (!focus) return;
+    if (focus.kind === "tasks") {
+      setFilter(focus.filter);
+    } else if (focus.kind === "task") {
+      setFilter("all");
+      setSelectedId(focus.id);
+    }
+  }, [focus]);
 
   // Only write the view back when the user asked for it to be remembered.
   useEffect(() => {
@@ -120,17 +139,49 @@ export function Tasks({
     [filtered, filter, overdueSettings, grouping, sort, profile],
   );
 
+  // On a phone the list and the task are separate screens, so nothing is
+  // opened until the user taps a task.
   useEffect(() => {
+    if (narrow) {
+      if (selectedId !== null && !filtered.some((task) => task.id === selectedId)) {
+        setSelectedId(null);
+      }
+      return;
+    }
     if (selectedId !== null && filtered.some((task) => task.id === selectedId)) return;
     setSelectedId(filtered[0]?.id ?? null);
-  }, [filtered, selectedId]);
+  }, [filtered, selectedId, narrow]);
 
   const selected = dashboard.tasks.find((task) => task.id === selectedId) ?? null;
 
   return (
-    <div className="tasks-layout">
+    <div className={`tasks-layout ${selected ? "show-detail" : ""}`}>
       <section className="task-list-panel">
         <div className="task-controls">
+          {/* On a phone the page title lives here, centred, so it scrolls away
+              with the list. Search opens from the button beside it rather than
+              occupying the page with a field nobody asked for. */}
+          {narrow && (
+            <div className="phone-title-row">
+              <h2 className="phone-page-title">Tasks</h2>
+              <button
+                type="button"
+                className="phone-search-toggle"
+                onClick={() => {
+                  if (searchOpen) {
+                    setSearchOpen(false);
+                    setQuery("");
+                  } else {
+                    setSearchOpen(true);
+                  }
+                }}
+                aria-label={searchOpen ? "Close search" : "Search tasks"}
+                aria-expanded={searchOpen}
+              >
+                <Icon name={searchOpen ? "close" : "search"} size={16} />
+              </button>
+            </div>
+          )}
           <div className="segmented" role="tablist" aria-label="Task filter">
             {FILTERS.map((item) => (
               <button
@@ -145,6 +196,7 @@ export function Tasks({
               </button>
             ))}
           </div>
+          {(!narrow || searchOpen) && (
           <div className="search-field">
             <Icon name="search" size={15} />
             <input
@@ -152,6 +204,7 @@ export function Tasks({
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search tasks, classes or teachers"
               aria-label="Search tasks"
+              autoFocus={narrow && searchOpen}
             />
             {query && (
               <button
@@ -164,6 +217,7 @@ export function Tasks({
               </button>
             )}
           </div>
+          )}
           <div className="task-view-row">
             <label className="task-view-field">
               <span>Sort</span>
@@ -264,6 +318,16 @@ export function Tasks({
       </section>
 
       <section className="task-detail-panel">
+        {selected && (
+          <button
+            type="button"
+            className="mobile-back"
+            onClick={() => setSelectedId(null)}
+          >
+            <Icon name="left" size={15} />
+            <span>All tasks</span>
+          </button>
+        )}
         {selected ? (
           <TaskDetail
             task={selected}
@@ -829,7 +893,9 @@ function filterTasks(
 
   const term = query.trim().toLowerCase();
   if (!term) return base;
-  return base.filter((task) =>
+  // A search looks through every task, not only the ones the chosen filter is
+  // showing: typing a class name should find its tasks whatever the tab says.
+  return tasks.filter((task) =>
     [task.name, task.className, task.teacherName]
       .filter(Boolean)
       .some((value) => value!.toLowerCase().includes(term)),

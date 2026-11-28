@@ -1396,7 +1396,8 @@ html[data-surface="dark"] .app-shell.theme-gradient {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Overview sets --stat-cols so hiding a card leaves no empty column. */
+  grid-template-columns: repeat(var(--stat-cols, 4), minmax(0, 1fr));
   gap: 12px;
   margin: 22px 0 15px;
 }
@@ -1439,6 +1440,31 @@ html[data-surface="dark"] .app-shell.theme-gradient {
   margin-top: 1px;
   color: var(--muted);
   font-size: 9.5px;
+}
+
+/* Summary cards and the rows on Overview are buttons, so they need the layout
+   they had as plain boxes rather than the browser's default chrome. */
+button.stat-card,
+button.task-compact,
+button.message-row {
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.task-compact,
+button.message-row {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+}
+
+button.stat-card:active,
+button.task-compact:active,
+button.message-row:active {
+  opacity: 0.72;
 }
 
 .overview-columns {
@@ -5381,16 +5407,16 @@ html[data-density="compact"] .message-row {
   padding-bottom: 7px;
 }
 
-/* Text size scales the whole interface, so labels and rows grow together. */
-html[data-text-size="small"] .app-shell {
-  width: calc(100% / 0.94);
-  height: calc(100vh / 0.94);
+/* Text size scales the whole interface, so labels and rows grow together. The
+   zoom sits on the root rather than on the shell: the layout viewport shrinks
+   or grows with it, so 100% still fills the screen. Scaling a 106%-wide shell
+   and trusting zoom to shrink it back ran the interface off the right edge on
+   WebKit, where the percentage and the zoom were both applied. */
+html[data-text-size="small"] {
   zoom: 0.94;
 }
 
-html[data-text-size="large"] .app-shell {
-  width: calc(100% / 1.06);
-  height: calc(100vh / 1.06);
+html[data-text-size="large"] {
   zoom: 1.06;
 }
 
@@ -5741,4 +5767,1553 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
 
 .message-preview-compact .message-list-meta {
   font-size: 9px;
+}
+
+/* ---------------------------------------------------------------------------
+   Phone and narrow-window layout
+
+   Everything below only applies when the window is phone-sized, or the device
+   is a touch screen at a phone-like width. The desktop layout above is
+   untouched: above 840px on a mouse-and-keyboard device nothing here matches.
+   --------------------------------------------------------------------------- */
+
+/* Hidden on desktop; the phone rules reveal them. */
+.mobile-back {
+  display: none;
+}
+
+/* Belt and braces: the phone header actions must never show at desktop widths,
+   even for the frame before React notices the window was resized. */
+.phone-header-actions {
+  display: none;
+}
+
+.colour-trigger {
+  display: none;
+}
+
+.colour-swatch-grid {
+  display: contents;
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  :root {
+    --mobile-bar: 56px;
+  }
+
+  /* One column: the page above, the navigation pinned to the bottom edge. */
+
+  .app-shell,
+  .app-shell.sidebar-collapsed {
+    height: 100vh;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Nothing is reserved for the bar: the page runs underneath it, so the
+     frosted blur has real content to sample. Each scroll area pads its own
+     end instead. */
+  .app-shell > .workspace {
+    padding-bottom: 0;
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  /* A rounded, frosted bar that floats above the page instead of a strip
+     welded to the edge. The translucency is real backdrop blur, which
+     WebKit samples on iOS just as Chrome does here. */
+  .app-shell > .sidebar,
+  .app-shell.sidebar-collapsed > .sidebar,
+  .app-shell.theme-gradient > .sidebar,
+  .app-shell.full-background > .sidebar {
+    position: fixed;
+    z-index: 40;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    display: flex;
+    width: auto;
+    height: var(--mobile-bar);
+    min-height: 0;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--sidebar) 72%, transparent);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, #ffffff 46%, transparent),
+      0 12px 34px rgba(8, 14, 25, 0.18);
+    padding: 0 5px;
+  }
+
+  .app-shell > .sidebar .account-block,
+  .app-shell > .sidebar .sidebar-spacer,
+  .app-shell > .sidebar .sidebar-footer,
+  .app-shell > .sidebar .signout-button {
+    display: none;
+  }
+
+  .app-shell > .sidebar .nav-list,
+  .app-shell > .sidebar .nav-settings {
+    display: flex;
+    min-width: 0;
+    flex: 5 1 0;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 2px;
+    border: 0;
+    margin: 0;
+    padding: 4px 0;
+  }
+
+  .app-shell > .sidebar .nav-settings {
+    flex: 1 1 0;
+  }
+
+  /* Appearance moves inside Settings, leaving six tabs rather than seven. */
+  .app-shell > .sidebar .nav-appearance {
+    display: none;
+  }
+
+  .app-shell > .sidebar .nav-row,
+  .app-shell.sidebar-collapsed > .sidebar .nav-row {
+    position: relative;
+    width: auto;
+    min-width: 0;
+    flex: 1 1 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    border-radius: 14px;
+    padding: 4px 1px;
+  }
+
+  .app-shell > .sidebar .nav-row > span {
+    display: none;
+  }
+
+  .app-shell > .sidebar .nav-row svg {
+    width: 21px;
+    height: 21px;
+  }
+
+  .app-shell > .sidebar .nav-row.active {
+    box-shadow: none;
+  }
+
+  .app-shell > .sidebar .nav-row .badge,
+  .app-shell.sidebar-collapsed > .sidebar .nav-row .badge {
+    position: absolute;
+    top: 1px;
+    right: 5px;
+    min-width: 15px;
+    height: 15px;
+    margin: 0;
+    font-size: 7.5px;
+    padding: 0 4px;
+  }
+
+  /* Header */
+
+  .topbar {
+    height: calc(54px + env(safe-area-inset-top, 0px));
+    flex: 0 0 calc(54px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 12px 0;
+  }
+
+  .topbar h1 {
+    font-size: 15px;
+  }
+
+  .topbar-actions {
+    gap: 5px;
+  }
+
+  .sample-pill {
+    font-size: 7px;
+    padding: 3px 4px;
+  }
+
+  /* Text fields at 16px stop iOS zooming the page when one is focused. */
+
+  .search-field input,
+  .task-select,
+  .settings-select,
+  .compose-field input,
+  .compose-field textarea {
+    font-size: 16px;
+  }
+
+  /* Overview: the four counts share one card instead of four tall cards. */
+
+  .overview {
+    padding: 16px 14px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px);
+  }
+
+  .settings-page {
+    padding: 18px 14px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px);
+  }
+
+  .app-shell .message-list-scroll,
+  .app-shell .notice-list-scroll {
+    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 26px);
+  }
+
+  .app-shell .tasks-layout .task-detail-panel,
+  .app-shell .messages-layout .message-detail-panel,
+  .app-shell .notices-layout .message-detail-panel {
+    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px);
+  }
+
+  .page-heading h2 {
+    font-size: 22px;
+  }
+
+  .page-heading p {
+    font-size: 11.5px;
+  }
+
+  .stat-grid {
+    overflow: hidden;
+    margin: 14px 0 12px;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+  }
+
+  .stat-card {
+    min-height: 0;
+    justify-content: center;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 12px 13px;
+  }
+
+  .stat-card:nth-child(odd) {
+    border-right: 1px solid var(--border);
+  }
+
+  .stat-card:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* With a card turned off the joined grid keeps its dividers tidy: an odd
+     last card takes the full width instead of leaving a hole beside it. */
+  .stat-grid[data-count="1"] .stat-card,
+  .stat-grid[data-count="2"] .stat-card {
+    border-bottom: 0;
+  }
+
+  .stat-grid[data-count="1"] .stat-card,
+  .stat-grid[data-count="3"] .stat-card:last-child {
+    grid-column: span 2;
+    border-right: 0;
+  }
+
+  .stat-card small {
+    display: none;
+  }
+
+  .stat-icon {
+    width: 25px;
+    height: 25px;
+    margin-bottom: 4px;
+  }
+
+  .stat-icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .stat-card > strong {
+    font-size: 21px;
+  }
+
+  .stat-title {
+    font-size: 10.5px;
+  }
+
+  .overview .card {
+    padding: 13px 14px;
+  }
+
+  /* Tasks: the list fills the screen, a task opens over it. */
+
+  .tasks-layout {
+    display: block;
+    height: 100%;
+  }
+
+  .tasks-layout .task-list-panel {
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-bottom: 0;
+  }
+
+  .tasks-layout .task-list-scroll {
+    padding: 4px 8px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 76px);
+  }
+
+  .tasks-layout .task-detail-panel {
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .tasks-layout:not(.show-detail) .task-detail-panel {
+    display: none;
+  }
+
+  .tasks-layout.show-detail .task-list-panel {
+    display: none;
+  }
+
+  .task-detail {
+    padding: 16px 15px 30px;
+  }
+
+  .task-detail h2 {
+    font-size: 21px;
+  }
+
+  /* The status filter rides just above the tab bar. */
+
+  .tasks-layout .task-controls {
+    padding: 10px 12px;
+  }
+
+  .tasks-layout .task-controls .segmented {
+    position: fixed;
+    z-index: 30;
+    right: 10px;
+    bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 24px);
+    left: 10px;
+    margin: 0;
+    border: 1px solid var(--border-strong);
+    /* Opaque under a soft panel wash: the rows scrolling behind the filter
+       used to show straight through the chips. */
+    background-color: var(--bg);
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--panel) 62%, transparent),
+      color-mix(in srgb, var(--panel) 84%, transparent)
+    );
+    box-shadow: 0 8px 24px rgba(8, 14, 25, 0.16);
+    padding: 2px;
+  }
+
+  .tasks-layout .task-controls .segment {
+    border-radius: 9px;
+    font-size: 10.5px;
+    letter-spacing: 0.1px;
+    padding: 7px 3px;
+  }
+
+  /* Messages and notices: the list fills the screen, one opens over it. */
+
+  .page-scroll.flush {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .messages-layout,
+  .notices-layout {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+  }
+
+  .messages-layout .message-list-panel,
+  .notices-layout .notice-list-panel {
+    height: 100%;
+    max-height: none;
+    border-right: 0;
+    border-bottom: 0;
+  }
+
+  .messages-layout .message-detail-panel,
+  .notices-layout .message-detail-panel {
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .messages-layout .message-detail,
+  .notices-layout .message-detail {
+    height: 100%;
+  }
+
+  .messages-layout:not(.show-detail) .message-detail-panel,
+  .notices-layout:not(.show-detail) .message-detail-panel {
+    display: none;
+  }
+
+  .messages-layout.show-detail .message-list-panel,
+  .notices-layout.show-detail .notice-list-panel {
+    display: none;
+  }
+
+  .message-detail-inner {
+    padding: 16px 15px 28px;
+  }
+
+  .message-detail-subject {
+    font-size: 19px;
+  }
+
+  .mobile-back {
+    position: sticky;
+    z-index: 6;
+    top: 0;
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 620;
+    padding: 11px 14px;
+    text-align: left;
+  }
+
+  /* Timetable: a little more room for the day. */
+
+  .timetable {
+    padding: 13px 14px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px);
+  }
+
+  .day-chip {
+    width: 50px;
+    min-width: 50px;
+    height: 46px;
+  }
+
+  .week-grid {
+    grid-template-columns: repeat(var(--week-columns, 7), 136px);
+  }
+
+  .lesson-row {
+    grid-template-columns: 58px 3px minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px;
+  }
+
+  /* Dialogs take the whole screen rather than a centred card. */
+
+  .modal-backdrop {
+    align-items: stretch;
+    padding: 0;
+  }
+
+  .modal-card {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  /* Colour rows collapse to one button that opens the palette. */
+
+  .colour-swatches {
+    flex-wrap: wrap;
+    row-gap: 7px;
+  }
+
+  .colour-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--field);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 560;
+    padding: 6px 10px;
+  }
+
+  .colour-trigger-dot {
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+  }
+
+  .colour-swatch-grid {
+    display: none;
+  }
+
+  .colour-swatches.open .colour-swatch-grid {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel-soft);
+    padding: 9px;
+  }
+
+  /* The palette opens as a full-width row inside its panel. Without a fixed
+     basis and a real width the wrapper measured itself against the grid it
+     contains, which stretched the swatches into ovals off the card edge. */
+  .colour-swatches {
+    width: auto;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .colour-swatches.open {
+    flex: 1 0 100%;
+  }
+
+  .colour-swatches.open .colour-swatch-grid {
+    width: 100%;
+  }
+
+  .colour-swatch {
+    width: 26px;
+    height: 26px;
+    flex: 0 0 26px;
+  }
+
+  /* Settings: slightly smaller headings so more fits on a screen. */
+
+  .settings-mode-switch {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 2px;
+  }
+
+  .settings-mode-switch .segment {
+    font-size: 12px;
+    padding: 10px 6px;
+  }
+
+  .settings-card-title {
+    font-size: 12.5px;
+  }
+
+  .settings-copy {
+    font-size: 11.5px;
+  }
+}
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/atkinson-400-1.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./fonts/atkinson-400-2.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/atkinson-700-3.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("./fonts/atkinson-700-4.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ---------------------------------------------------------------------------
+   Font choice
+
+   Atkinson Hyperlegible (SIL OFL, see src/fonts/OFL.txt) is bundled so the
+   dyslexia-friendly option works with no network. Every other choice is a
+   stack of families the operating system normally already has.
+   --------------------------------------------------------------------------- */
+
+html[data-font="rounded"] {
+  font-family: ui-rounded, "SF Pro Rounded", "Segoe UI Variable Display", "Segoe UI",
+    system-ui, sans-serif;
+}
+
+html[data-font="serif"] {
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman",
+    serif;
+}
+
+html[data-font="mono"] {
+  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Looser spacing matters as much as the letter shapes here: the extra tracking
+   and word gaps are what dyslexia-friendly typography usually asks for. */
+html[data-font="dyslexia"] {
+  font-family: "Atkinson Hyperlegible", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.012em;
+  word-spacing: 0.08em;
+}
+
+html[data-text-size="xlarge"] {
+  zoom: 1.12;
+}
+
+/* ---------------------------------------------------------------------------
+   Phone polish: type sizes and controls
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Compact segmented controls: the status filter and the Settings switch. */
+
+  .segmented {
+    border-radius: 11px;
+    padding: 2px;
+  }
+
+  .segment {
+    border-radius: 8px;
+    font-size: 10.5px;
+    letter-spacing: 0.1px;
+    padding: 7px 3px;
+  }
+
+  .segment.active {
+    box-shadow: 0 1px 4px rgba(46, 102, 222, 0.2);
+  }
+
+  .settings-mode-switch .segment {
+    font-size: 11.5px;
+    padding: 9px 6px;
+  }
+
+  /* List and detail type, nudged up from the desktop sizes. */
+
+  .task-list-row strong {
+    font-size: 13.5px;
+  }
+
+  .task-list-row small {
+    font-size: 11.5px;
+  }
+
+  .message-list-subject {
+    font-size: 13px;
+  }
+
+  .message-list-preview {
+    font-size: 11.5px;
+  }
+
+  .message-list-meta {
+    font-size: 11px;
+  }
+
+  .notice-card strong {
+    font-size: 13px;
+  }
+
+  .settings-copy {
+    font-size: 12px;
+  }
+
+  .settings-row span {
+    font-size: 11px;
+  }
+
+  /* Touch feedback, since there is no hover on a phone. */
+
+  .app-shell > .sidebar .nav-row {
+    transition:
+      transform 120ms ease,
+      background 130ms ease,
+      color 130ms ease;
+  }
+
+  .app-shell > .sidebar .nav-row:active {
+    transform: scale(0.93);
+  }
+
+  .task-list-row:active,
+  .message-list-row:active,
+  .notice-card:active,
+  .theme-tile:active {
+    background: var(--hover);
+  }
+
+  .mobile-back:active,
+  .colour-trigger:active,
+  .card-action:active,
+  .segment:active {
+    opacity: 0.68;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Phone fix-ups: week agenda, hit areas, type floor
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* A seven-column grid cannot fit a phone, so week view renders as this
+     stacked agenda instead (see Timetable.tsx). */
+
+  .week-agenda {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-bottom: 6px;
+  }
+
+  .week-agenda-day {
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+  }
+
+  .week-agenda-head {
+    display: flex;
+    width: 100%;
+    min-height: 46px;
+    align-items: center;
+    gap: 9px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-soft);
+    color: var(--text);
+    padding: 10px 13px;
+    text-align: left;
+  }
+
+  .week-agenda-head span {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 680;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+  }
+
+  .week-agenda-head strong {
+    font-size: 16px;
+    font-weight: 730;
+  }
+
+  .week-agenda-head svg {
+    margin-left: auto;
+    color: var(--subtle);
+  }
+
+  .week-agenda-day.today .week-agenda-head span {
+    color: var(--accent);
+  }
+
+  .week-agenda .week-lessons {
+    padding: 9px;
+  }
+
+  .week-agenda .week-empty {
+    display: block;
+    padding: 13px;
+  }
+
+  .week-chips {
+    flex-wrap: wrap;
+  }
+
+  /* Hit areas: nothing interactive below about 40px on a phone. */
+
+  .topbar .icon-button {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+  }
+
+  .timetable-actions .icon-button {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+  }
+
+  .compose-button {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+  }
+
+  /* Inline card links keep their look but get a real target: the padding is
+     cancelled by an equal negative margin, so nothing moves. */
+  .card-action {
+    min-height: 36px;
+    margin: -8px -6px;
+    padding: 8px 6px;
+    font-size: 11px;
+  }
+
+  .folder-chip {
+    min-height: 34px;
+    font-size: 11px;
+    padding: 6px 11px;
+  }
+
+  .mobile-back {
+    min-height: 46px;
+    font-size: 13px;
+  }
+
+  .secondary-button,
+  .primary-button,
+  .link-button {
+    min-height: 40px;
+  }
+
+  .colour-trigger {
+    min-height: 38px;
+  }
+
+  /* Where the desktop interface can afford 8–9.5px labels, a phone cannot. */
+
+  .card-heading h3,
+  .task-group h4,
+  .message-list-meta,
+  .sender-label,
+  .notice-card-top,
+  .day-chip span,
+  .week-day-head span,
+  .settings-row span,
+  .task-list-due,
+  .empty-copy,
+  .empty-state span {
+    font-size: 11px;
+  }
+
+  /* The task status box drew a full-strength outline that fought the soft
+     surfaces around it. */
+  .status-box {
+    border-color: color-mix(in srgb, currentColor 30%, transparent);
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* Remaining small controls: the day/week switch and the Today shortcut. */
+
+  .view-switch button {
+    min-height: 34px;
+    font-size: 11.5px;
+    padding: 8px 10px;
+  }
+
+  .today-link {
+    min-height: 34px;
+    font-size: 11.5px;
+    padding: 7px 9px;
+  }
+
+  /* Remaining small labels: sender lines, timestamps, class names on the
+     overview, and the week chips. */
+
+  .message-list-meta > * {
+    font-size: 11px;
+  }
+
+  .task-compact small,
+  .task-time {
+    font-size: 11px;
+  }
+
+  .stat-title {
+    font-size: 11px;
+  }
+
+  .week-range-chip span {
+    font-size: 10.5px;
+  }
+
+  .week-range-chip strong {
+    font-size: 12px;
+  }
+
+  .week-lesson-time {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The last of the sub-11px labels. Badges (sample pill, thread count,
+     attendance) stay small on purpose: they are markers, not reading text. */
+
+  .message-list-meta strong,
+  .message-list-meta span,
+  .message-meta span,
+  .message-copy p,
+  .notice-list-heading span,
+  .notice-card-top span,
+  .notice-preview,
+  .task-view-field span,
+  .week-range-chip span,
+  .week-lesson-title,
+  .lesson-meta {
+    font-size: 11px;
+  }
+
+  .week-attendance {
+    font-size: 10.5px;
+  }
+
+  .task-select,
+  .settings-select {
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The notice header uses child pseudo-classes, so it needs matching weight. */
+  .notice-card-top > span:first-child,
+  .notice-card-top > span:last-child {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* Five week chips stacked three rows tall pushed the agenda off screen, so
+     they collapse to the date range only: the active chip is still filled. */
+  .week-range-chip {
+    min-height: 38px;
+    padding: 9px 12px;
+  }
+
+  .week-range-chip span {
+    display: none;
+  }
+
+  .week-range-chip strong {
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* Three chips per row, two rows total: enough to switch weeks without the
+     strip pushing the agenda below the fold. */
+  .week-chips {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .week-range-chip {
+    width: auto;
+    min-width: 0;
+    height: 38px;
+    flex: 0 0 auto;
+    padding: 0 6px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Phone pass: page titles, task heading, message header, bottom fade
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* Tasks, Messages and Notices say what they are in the page itself, so the
+     top bar keeps only its actions. The back button then owns the top left,
+     where the section title used to be. */
+  .topbar[data-section="tasks"] h1,
+  .topbar[data-section="messages"] h1,
+  .topbar[data-section="notices"] h1 {
+    display: none;
+  }
+
+  /* The task heading sits centred under the top bar and scrolls away with the
+     list, so once you start reading the screen is all content. */
+  .phone-page-title {
+    margin: 2px 0 10px;
+    color: var(--text);
+    font-size: 23px;
+    font-weight: 720;
+    letter-spacing: -0.4px;
+    text-align: center;
+  }
+
+  /* The panel scrolls as one, which is what lets the heading and the search
+     field leave the screen; the status filter stays pinned above the bar. */
+  .tasks-layout .task-list-panel {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+
+  .tasks-layout .task-list-scroll {
+    height: auto;
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  /* Sort and Group by read as bold next to everything else: 9px 700 labels
+     beside 16px selects. Both come down to the weight of the rows. */
+  .task-view-field {
+    font-size: 9.5px;
+    font-weight: 620;
+  }
+
+  .task-select {
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+
+  /* A compact button in the top left rather than a full-width bar, on its own
+     opaque surface: the page scrolls underneath it, and the task title, class
+     pills and message header used to show through the label. */
+  .mobile-back {
+    top: 6px;
+    width: auto;
+    align-self: flex-start;
+    gap: 4px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background-color: var(--bg);
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--panel) 76%, transparent),
+      color-mix(in srgb, var(--panel) 92%, transparent)
+    );
+    box-shadow: 0 4px 14px rgba(8, 14, 25, 0.12);
+    font-size: 12.5px;
+    font-weight: 620;
+    margin: 6px 12px 2px;
+    padding: 8px 14px 8px 11px;
+  }
+
+  /* Message header: UNREAD takes the top right corner, and the colour and
+     people buttons sit under it, smaller than they were. */
+  .message-detail-actions {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+  }
+
+  .message-detail-actions .unread-pill {
+    order: -1;
+  }
+
+  .message-detail-actions .secondary-button.compact,
+  .message-detail-actions .sender-colour-button {
+    min-height: 28px;
+    gap: 4px;
+    font-size: 10.5px;
+    padding: 4px 8px;
+  }
+
+  /* A soft fade behind the floating bar. Without it the edge of the content
+     card showed as a bright white strip along the bottom of the screen. */
+  .app-shell::after {
+    content: "";
+    position: fixed;
+    z-index: 39;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 14px);
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--bg) 94%, transparent),
+      color-mix(in srgb, var(--bg) 60%, transparent) 46%,
+      transparent
+    );
+    pointer-events: none;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Phone pass: no top bar, page-level actions
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The bar at the top was empty on most pages. Each page now carries its own
+     heading, and the refresh and browser actions moved into Overview, where
+     they are actually used. */
+  .topbar {
+    display: none;
+  }
+
+  .page-scroll {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .page-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .phone-header-actions {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 7px;
+  }
+
+  .phone-avatar {
+    width: 34px;
+    height: 34px;
+    font-size: 12px;
+  }
+
+  .phone-header-buttons {
+    display: flex;
+    gap: 6px;
+  }
+
+  .phone-header-buttons .icon-button {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--muted);
+  }
+
+  /* The task heading shares its line with the search toggle, so the page is
+     not occupied by a search field until one is asked for. */
+  .phone-title-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 2px 0 10px;
+  }
+
+  .phone-page-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 720;
+    letter-spacing: -0.3px;
+    text-align: center;
+  }
+
+  .phone-search-toggle {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    display: inline-flex;
+    width: 34px;
+    height: 34px;
+    align-items: center;
+    justify-content: center;
+    transform: translateY(-50%);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--muted);
+  }
+
+  .phone-title-row + .search-field {
+    margin-top: 4px;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The lists now start immediately at the top of the safe area; a little air
+     keeps the search row off the edge. */
+  .page-scroll.flush {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Phone pass: status bar, pull to refresh, tinted class sheet
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The webview now runs edge to edge (viewport-fit=cover), so the page paints
+     behind the status bar and the home indicator instead of leaving white. */
+  html,
+  body {
+    background: var(--bg, #ffffff);
+  }
+
+  /* The spinner that follows a downward swipe, before it triggers a refresh. */
+  .pull-indicator {
+    position: fixed;
+    z-index: 45;
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    left: 50%;
+    display: flex;
+    width: 34px;
+    height: 34px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--panel);
+    box-shadow: 0 6px 18px rgba(8, 14, 25, 0.16);
+    pointer-events: none;
+  }
+
+  /* The composer sits at the foot of a message. Without the bar's height under
+     it the send button ended up behind the floating navigation. */
+  .reply-composer {
+    background-color: var(--bg);
+    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px);
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* In the message colour panel the palette is the point of the panel, so it
+     shows straight away instead of hiding behind a second "Colour" button. */
+  .sender-colour-panel .colour-swatches {
+    flex: 1 0 100%;
+    width: 100%;
+  }
+
+  .sender-colour-panel .colour-trigger {
+    display: none;
+  }
+
+  .sender-colour-panel .colour-swatch-grid {
+    display: flex;
+    width: 100%;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 10px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Phone pass: pages show the theme, dialogs clear the notch
+   --------------------------------------------------------------------------- */
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* Tasks, Messages and Notices were painting a full-height translucent sheet
+     over the theme canvas, which washed the gradient out and made those tabs
+     look unlike Overview. The panels are transparent now and the rows carry
+     their own surface, so every tab sits on the same gradient. */
+  .tasks-layout .task-list-panel,
+  .tasks-layout .task-detail-panel,
+  .messages-layout .message-list-panel,
+  .messages-layout .message-detail-panel,
+  .notices-layout .notice-list-panel,
+  .notices-layout .message-detail-panel {
+    background: transparent;
+  }
+
+  .task-list-row,
+  .message-list-row {
+    margin-bottom: 7px;
+    border-radius: 12px;
+    background: var(--panel);
+    box-shadow: 0 1px 2px rgba(8, 14, 25, 0.05);
+  }
+
+  .task-list-row.selected,
+  .message-list-row.selected {
+    background: var(--panel);
+  }
+
+  /* The controls sat on a hairline that read as a seam across the gradient. */
+  .task-controls,
+  .message-controls {
+    border-bottom: 0;
+  }
+
+  /* A dialog fills the screen, so its own head has to clear the status bar:
+     the close button was sitting under it and could not be tapped. */
+  .modal-card {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The folder strip scrolls sideways; on a desktop window narrowed to phone
+     width that drew a grey scrollbar across the gradient. */
+  .folder-strip {
+    scrollbar-width: none;
+  }
+
+  .folder-strip::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The fade above the floating bar painted the theme's flat base colour over
+     the gradient, which showed as a band. A masked backdrop blur softens the
+     content behind the bar without tinting anything. */
+  .app-shell::after {
+    background: none;
+    backdrop-filter: blur(9px) saturate(120%);
+    -webkit-backdrop-filter: blur(9px) saturate(120%);
+    -webkit-mask-image: linear-gradient(
+      to top,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.7) 45%,
+      rgba(0, 0, 0, 0) 100%
+    );
+    mask-image: linear-gradient(
+      to top,
+      rgba(0, 0, 0, 1) 0%,
+      rgba(0, 0, 0, 0.7) 45%,
+      rgba(0, 0, 0, 0) 100%
+    );
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The composer has to hide the message body that scrolls beneath it, so the
+     theme base is opaque and the panel only adds a wash on top. */
+  .reply-composer {
+    background-color: var(--bg);
+    background-image: linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--panel) 58%, transparent),
+      color-mix(in srgb, var(--panel) 32%, transparent)
+    );
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The reply strip is a footer of the message, so it stays on the bottom edge
+     whether the message is two lines or twenty. The body scrolls above it. */
+  .messages-layout .message-detail-panel,
+  .notices-layout .message-detail-panel {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 6px);
+  }
+
+  /* The back pill sits above the message, so the message itself takes the rest
+     of the panel rather than a full height that pushed the strip under the bar. */
+  .messages-layout .message-detail,
+  .notices-layout .message-detail {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .messages-layout .message-detail-scroll,
+  .notices-layout .message-detail-scroll {
+    overflow: auto;
+  }
+
+  /* A slim frosted reply strip: no "Reply" heading, a two-line box, then one
+     row with Attach files on the left and Send Reply on the right. Glass
+     rather than a white band, so it reads as part of the page. */
+  .reply-composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 6px;
+    border-top: 0;
+    background: color-mix(in srgb, var(--panel) 52%, transparent);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 38%, transparent);
+    padding: 9px 14px 10px;
+  }
+
+  .reply-heading,
+  .reply-actions > span {
+    display: none;
+  }
+
+  /* 16px is the threshold below which iOS zooms the whole page into the
+     field, which is what threw the layout to the bottom left while typing. */
+  .reply-textarea {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    min-height: 58px;
+    max-height: 120px;
+    border-radius: 12px;
+    margin-top: 0;
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+    border-color: color-mix(in srgb, var(--text) 15%, transparent);
+    font-size: 16px;
+    line-height: 1.35;
+    padding: 8px 11px;
+  }
+
+  .reply-composer .attach-row {
+    grid-row: 2;
+    grid-column: 1;
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  .reply-actions {
+    grid-row: 2;
+    grid-column: 2;
+    margin-top: 0;
+  }
+
+  .reply-composer .inline-error {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+
+  .reply-composer .attach-button {
+    min-height: 28px;
+    padding: 4px 6px 4px 0;
+    font-size: 11.5px;
+  }
+
+  .reply-actions .small-primary {
+    min-height: 32px;
+    border-radius: 9px;
+    font-size: 12px;
+    padding: 6px 14px;
+  }
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  /* The sign-in page was the desktop two-column layout: the 460px form column
+     overflowed a phone and the page read as a blank white screen. It now opens
+     with the branded header and the form underneath. */
+  .login-page {
+    display: flex;
+    height: 100dvh;
+    flex-direction: column;
+    overflow: auto;
+    background: var(--bg);
+  }
+
+  .login-hero {
+    display: block;
+    flex: 0 0 auto;
+    overflow: hidden;
+    border-radius: 0 0 26px 26px;
+  }
+
+  .hero-content {
+    width: 100%;
+    max-width: none;
+    min-height: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 34px) 22px 26px;
+  }
+
+  .hero-title-block {
+    margin-top: 20px;
+  }
+
+  .hero-title-block h1 {
+    font-size: 27px;
+    line-height: 1.12;
+  }
+
+  .hero-title-block p {
+    margin-top: 8px;
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .hero-features,
+  .hero-footer {
+    display: none;
+  }
+
+  .hero-orb-one {
+    top: -240px;
+    left: -180px;
+  }
+
+  .hero-orb-two {
+    right: -190px;
+    bottom: -220px;
+  }
+
+  .login-form-panel {
+    flex: 1 0 auto;
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .login-form-wrap {
+    max-width: none;
+    padding: 22px 20px calc(env(safe-area-inset-bottom, 0px) + 26px);
+  }
+
+  /* The school code field is a text input too, so it needs the 16px floor. */
+  .school-field input {
+    padding: 12px 12px 12px 1px;
+    font-size: 16px;
+  }
+
+  .school-field span {
+    font-size: 13px;
+  }
+
+  .primary-button {
+    min-height: 48px;
+    font-size: 14.5px;
+  }
+}
+
+/* On iOS the tab bar is drawn natively in Liquid Glass by the Swift plugin, so
+   the CSS bar is hidden. The page padding still reserves the bar's height. */
+html[data-native-tabbar] .app-shell > .sidebar {
+  display: none;
+}
+
+/* A phone held sideways is about 844 x 390, wider than the phone breakpoint, so
+   it gets the laptop layout. Tightened here so the sidebar and the two-pane
+   lists still fit a screen this short. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 620px) {
+  .app-shell {
+    grid-template-columns: 196px minmax(0, 1fr);
+  }
+
+  /* The notch moves to the side when the phone is sideways. */
+  .sidebar {
+    padding-top: 10px;
+    padding-right: 8px;
+    padding-bottom: 8px;
+    padding-left: max(8px, env(safe-area-inset-left, 0px));
+  }
+
+  .workspace {
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .account-block {
+    padding-bottom: 10px;
+  }
+
+  .topbar {
+    height: 48px;
+    flex: 0 0 48px;
+    padding: 0 12px;
+  }
 }

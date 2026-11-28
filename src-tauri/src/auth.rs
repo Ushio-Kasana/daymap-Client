@@ -173,11 +173,20 @@ pub async fn open_auth_window(app: AppHandle, state: State<'_, AppState>) -> Res
     }
 
     let navigation_app = app.clone();
-    WebviewWindowBuilder::new(&app, AUTH_WINDOW_LABEL, WebviewUrl::External(parsed))
-        .title("Sign in to Daymap")
-        .inner_size(820.0, 860.0)
-        .min_inner_size(540.0, 620.0)
-        .center()
+    #[allow(unused_mut)]
+    let mut builder =
+        WebviewWindowBuilder::new(&app, AUTH_WINDOW_LABEL, WebviewUrl::External(parsed))
+            .title("Sign in to Daymap");
+    // Window size and centring have no meaning on a phone, where the auth
+    // page is simply a full-screen webview.
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .inner_size(820.0, 860.0)
+            .min_inner_size(540.0, 620.0)
+            .center();
+    }
+    builder
         .on_navigation(move |url| {
             if let Some(callback) = parse_callback(url) {
                 handle_callback(navigation_app.clone(), callback);
@@ -211,10 +220,14 @@ pub async fn restore_session(
             .await
             .unwrap_or(crate::touch_id::Unlock::Locked);
         if unlock == crate::touch_id::Unlock::Locked {
-            let _ = app.emit(
-                AUTH_ERROR_EVENT,
-                "Touch ID didn't unlock Daymap. Sign in to continue.",
-            );
+            // Name the biometric the device actually offered, so an iPhone is
+            // not told about Touch ID.
+            let message = if crate::touch_id::biometry_kind() == "face" {
+                "Face ID didn't unlock Daymap. Sign in to continue."
+            } else {
+                "Touch ID didn't unlock Daymap. Sign in to continue."
+            };
+            let _ = app.emit(AUTH_ERROR_EVENT, message);
             return Ok(None);
         }
     }
@@ -1261,6 +1274,15 @@ fn touch_id_setting_enabled(app: &AppHandle) -> bool {
 #[tauri::command]
 pub fn touch_id_enabled(app: AppHandle) -> bool {
     touch_id_setting_enabled(&app)
+}
+
+/// Which biometric this device has, so the unlock switch can say "Face ID" on
+/// an iPhone and "Touch ID" on a Mac. The handle is unused: a command with no
+/// parameters at all was registered but lost its name in the release binary,
+/// so `invoke` could never find it. Keep the parameter.
+#[tauri::command]
+pub fn biometry_kind(_app: AppHandle) -> String {
+    crate::touch_id::biometry_kind().to_string()
 }
 
 #[tauri::command]

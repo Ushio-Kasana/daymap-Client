@@ -1,0 +1,15 @@
+[package]
+name = "tauri-plugin-glass-tabbar"
+version = "0.1.0"
+description = "Native iOS Liquid Glass tab bar for Daymap"
+authors = ["Daymap Client contributors"]
+edition = "2021"
+links = "tauri-plugin-glass-tabbar"
+
+[build-dependencies]
+tauri-plugin = "2"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

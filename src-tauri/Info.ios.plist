@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- LocalAuthentication needs a reason before it will show the Face ID
+	     prompt; without this key the prompt fails on iOS. -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Unlock Daymap with Face ID instead of signing in again.</string>
+	<!-- Sending a configuration to another device broadcasts on the local
+	     network, which iOS asks permission for. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Share your Daymap colours and settings with another device on the same Wi-Fi.</string>
+	<!-- Exported configurations land in the app's Documents folder, which these
+	     two keys make visible in the Files app. -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+</dict>
+</plist>

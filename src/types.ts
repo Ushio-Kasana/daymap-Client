@@ -61,9 +61,14 @@ export interface SavedGradient {
 }
 
 export type Density = "comfortable" | "compact";
-export type TextSize = "small" | "medium" | "large";
+export type TextSize = "small" | "medium" | "large" | "xlarge";
+/// Interface font. `"dyslexia"` is the bundled Atkinson Hyperlegible face
+/// with looser letter and word spacing.
+export type FontChoice = "system" | "rounded" | "serif" | "mono" | "dyslexia";
 export type BackgroundFit = "cover" | "contain";
 export type TaskFilterId = "upcoming" | "overdue" | "completed" | "all";
+/// The summary cards that can sit at the top of Overview.
+export type OverviewStat = "dueSoon" | "overdue" | "unread" | "notices";
 export type TaskSort = "due" | "class" | "name";
 export type TaskGrouping = "date" | "class";
 export type MessagePreview = "full" | "subject" | "compact";
@@ -108,6 +113,8 @@ export interface LocalProfile {
   density: Density;
   /// Overall interface scale.
   textSize: TextSize;
+  /// Font family used across the interface.
+  font: FontChoice;
   /// Removes transitions and animation across the interface.
   reduceMotion: boolean;
   /// Makes panels opaque instead of frosted glass.
@@ -122,6 +129,9 @@ export interface LocalProfile {
   defaultSection: Section;
   /// Show overdue and unread counts next to the sidebar items.
   showBadges: boolean;
+  /// Which summary cards Overview shows, in their fixed display order. All
+  /// four are on by default.
+  overviewStats: OverviewStat[];
   /// Timetable opens in Day view unless this remembers the last one.
   timetableSaveView: boolean;
   timetableView: TimetableView;

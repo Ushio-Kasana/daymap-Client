@@ -27,10 +27,19 @@ import {
   isGradientTheme,
 } from "../appearance";
 import { Icon, type IconName } from "../icons";
+import {
+  hideNativeTabBar,
+  nativeTabSection,
+  nativeTabSymbol,
+  supportsNativeTabBar,
+  updateNativeTabBar,
+  type NativeTabItem,
+} from "../nativeTabBar";
+import { useNarrowScreen } from "../useNarrowScreen";
 import { installHint, useUpdater, type UpdaterController } from "../updater";
 import { Tasks } from "./Tasks";
 import { Timetable } from "./Timetable";
-import { Overview } from "./Overview";
+import { Overview, type OverviewOpen } from "./Overview";
 import { Messages } from "./Messages";
 import { Notices } from "./Notices";
 import { Settings } from "./Settings";
@@ -91,6 +100,19 @@ export function AppShell({
   });
   const [overdueSettingsError, setOverdueSettingsError] = useState<string | null>(null);
   const [classTarget, setClassTarget] = useState<ClassTarget | null>(null);
+  // A summary card or a row on Overview names what it opens, so the target
+  // travels with the page change instead of the user hunting for it again.
+  const [overviewFocus, setOverviewFocus] = useState<OverviewOpen | null>(null);
+  const openFromOverview = useCallback((target: OverviewOpen) => {
+    setOverviewFocus(target);
+    onSection(
+      target.kind === "tasks" || target.kind === "task"
+        ? "tasks"
+        : target.kind === "messages" || target.kind === "message"
+          ? "messages"
+          : "notices",
+    );
+  }, [onSection]);
   const [localProfile, setLocalProfile] = useState<LocalProfile>(() =>
     loadLocalProfile(user, demo),
   );
@@ -178,6 +200,7 @@ export function AppShell({
     else delete root.dataset.theme;
     root.dataset.density = localProfile.density;
     root.dataset.textSize = localProfile.textSize;
+    root.dataset.font = localProfile.font;
     if (localProfile.reduceMotion) root.dataset.reduceMotion = "true";
     else delete root.dataset.reduceMotion;
     if (localProfile.reduceTransparency) root.dataset.reduceTransparency = "true";
@@ -210,6 +233,7 @@ export function AppShell({
     localProfile.accent,
     localProfile.density,
     localProfile.textSize,
+    localProfile.font,
     localProfile.reduceMotion,
     localProfile.reduceTransparency,
   ]);
@@ -220,6 +244,36 @@ export function AppShell({
   const unread = dashboard?.messages.filter((message) => !message.read).length ?? 0;
   const flush = section === "messages" || section === "notices";
   const updater = useUpdater();
+  // On a phone Appearance is reached from Settings, so its tab is hidden and
+  // the Settings tab stays selected while either half is open.
+  const narrow = useNarrowScreen();
+  // iOS keeps the page scrolled to a focused field after the keyboard is put
+  // away, and the field keeps focus, so the message view stayed shifted under
+  // the status bar with the reply box floating mid-screen. When the keyboard
+  // closes, drop focus and return the page to the top.
+  const keyboardOpen = useRef(false);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport || !narrow) return;
+    const onResize = () => {
+      const open = window.innerHeight - viewport.height > 120;
+      if (!open && keyboardOpen.current) {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.matches("input, textarea")) {
+          active.blur();
+        }
+        window.scrollTo(0, 0);
+      }
+      keyboardOpen.current = open;
+    };
+    viewport.addEventListener("resize", onResize);
+    return () => viewport.removeEventListener("resize", onResize);
+  }, [narrow]);
+
+  // The refresh button is gone on a phone: a swipe down from the top of a page
+  // asks Daymap for fresh data instead.
+  const [pull, setPull] = useState(0);
+  const pullStart = useRef<number | null>(null);
   const hasBackground = Boolean(
     localProfile.background || localProfile.backgroundImage,
   );
@@ -271,6 +325,71 @@ export function AppShell({
       .sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
       .filter((item) => !localProfile.hiddenSections.includes(item.id));
   }, [localProfile.sectionOrder, localProfile.hiddenSections]);
+
+  // iOS gets a native Liquid Glass bar drawn by a Swift plugin, and the CSS bar
+  // steps aside while it is up. Every other platform keeps the CSS one.
+  const nativeBar = useRef(supportsNativeTabBar());
+  useEffect(() => {
+    if (!nativeBar.current) return;
+    const root = document.documentElement;
+    if (!narrow) {
+      delete root.dataset.nativeTabbar;
+      void hideNativeTabBar();
+      return;
+    }
+    const items: NativeTabItem[] = visibleNav.map((item) => ({
+      id: item.id,
+      label: item.label,
+      symbol: nativeTabSymbol(item.id),
+      badge: localProfile.showBadges
+        ? item.id === "tasks"
+          ? overdue
+          : item.id === "messages"
+            ? unread
+            : 0
+        : 0,
+    }));
+    items.push({
+      id: "settings",
+      label: "Settings",
+      symbol: nativeTabSymbol("settings"),
+      badge: 0,
+    });
+    const accent = getComputedStyle(root).getPropertyValue("--accent").trim();
+    void updateNativeTabBar(
+      items,
+      section === "appearance" ? "settings" : section,
+      accent,
+    ).then((shown) => {
+      if (shown) root.dataset.nativeTabbar = "true";
+      else delete root.dataset.nativeTabbar;
+    });
+  }, [
+    narrow,
+    visibleNav,
+    section,
+    overdue,
+    unread,
+    localProfile.showBadges,
+    localProfile.accent,
+    activeThemeGradient,
+  ]);
+
+  // Taps on the native bar come back through the page's own handler, so React
+  // stays the only thing that decides which section is open.
+  useEffect(() => {
+    if (!nativeBar.current) return;
+    const bridge = window as Window & { __daymapGlassTab?: (id: string) => void };
+    bridge.__daymapGlassTab = (id: string) => {
+      const next = nativeTabSection(id);
+      if (!next) return;
+      if (next !== "settings" && localProfile.hiddenSections.includes(next)) return;
+      onSection(next);
+    };
+    return () => {
+      delete bridge.__daymapGlassTab;
+    };
+  }, [onSection, localProfile.hiddenSections]);
 
   // Open the page chosen in Appearance once per launch. A hidden page falls
   // back to the first visible one instead.
@@ -343,6 +462,8 @@ export function AppShell({
                 type="button"
                 className={`nav-row ${section === item.id ? "active" : ""}`}
                 onClick={() => onSection(item.id)}
+                aria-label={item.label}
+                title={item.label}
                 aria-current={section === item.id ? "page" : undefined}
               >
                 <Icon name={item.icon} size={19} />
@@ -360,8 +481,10 @@ export function AppShell({
         <div className="nav-settings">
           <button
             type="button"
-            className={`nav-row ${section === "appearance" ? "active" : ""}`}
+            className={`nav-row nav-appearance ${section === "appearance" ? "active" : ""}`}
             onClick={() => onSection("appearance")}
+            aria-label="Appearance"
+            title="Appearance"
             aria-current={section === "appearance" ? "page" : undefined}
           >
             <Icon name="sparkles" size={19} />
@@ -369,9 +492,17 @@ export function AppShell({
           </button>
           <button
             type="button"
-            className={`nav-row ${section === "settings" ? "active" : ""}`}
+            className={`nav-row ${
+              section === "settings" || (narrow && section === "appearance") ? "active" : ""
+            }`}
             onClick={() => onSection("settings")}
-            aria-current={section === "settings" ? "page" : undefined}
+            aria-label="Settings"
+            title="Settings"
+            aria-current={
+              section === "settings" || (narrow && section === "appearance")
+                ? "page"
+                : undefined
+            }
           >
             <Icon name="settings" size={19} />
             <span>Settings</span>
@@ -424,7 +555,7 @@ export function AppShell({
       </aside>
 
       <div className="workspace">
-        <header className="topbar">
+        <header className="topbar" data-section={section}>
           <h1>{TITLES[section]}</h1>
           <div className="topbar-actions">
             {demo && <span className="sample-pill">SAMPLE DATA</span>}
@@ -460,7 +591,37 @@ export function AppShell({
           </div>
         )}
 
-        <main className={`page-scroll ${flush ? "flush" : ""}`}>
+        <main
+          className={`page-scroll ${flush ? "flush" : ""}`}
+          onTouchStart={(event) => {
+            if (!narrow || loading || demo) return;
+            if (event.currentTarget.scrollTop > 0) return;
+            pullStart.current = event.touches[0].clientY;
+          }}
+          onTouchMove={(event) => {
+            if (pullStart.current == null) return;
+            const delta = event.touches[0].clientY - pullStart.current;
+            setPull(delta > 0 ? Math.min(delta * 0.55, 84) : 0);
+          }}
+          onTouchEnd={() => {
+            if (pullStart.current == null) return;
+            pullStart.current = null;
+            if (pull >= 52) onRefresh();
+            setPull(0);
+          }}
+        >
+          {narrow && pull > 0 && (
+            <div
+              className="pull-indicator"
+              style={{
+                transform: `translate(-50%, ${Math.round(pull)}px)`,
+                opacity: Math.min(1, pull / 52),
+              }}
+              aria-hidden="true"
+            >
+              <span className="spinner" />
+            </div>
+          )}
           {error && (
             <div className="error-banner" role="alert">
               <Icon name="warning" size={16} />
@@ -477,14 +638,38 @@ export function AppShell({
             <Overview
               dashboard={dashboard}
               goTo={onSection}
+              onOpen={openFromOverview}
               obtaining={loading}
               overdueSettings={overdueSettings}
               profile={localProfile}
               onOpenClass={demo ? undefined : openClass}
+              headerActions={
+                narrow ? (
+                  <div className="phone-header-actions">
+                    {demo && <span className="sample-pill">SAMPLE DATA</span>}
+                    <div
+                      className="avatar phone-avatar"
+                      style={
+                        localProfile.avatarColour
+                          ? { background: localProfile.avatarColour }
+                          : undefined
+                      }
+                      title={accountName}
+                    >
+                      {localProfile.avatarImage ? (
+                        <img className="avatar-photo" src={localProfile.avatarImage} alt="" />
+                      ) : (
+                        localInitials(user, localProfile)
+                      )}
+                    </div>
+                  </div>
+                ) : undefined
+              }
             />
           ) : section === "tasks" ? (
             <Tasks
               dashboard={dashboard}
+              focus={overviewFocus}
               obtaining={loading}
               overdueSettings={overdueSettings}
               onOverdueSettingsChange={changeOverdueSettings}
@@ -496,6 +681,7 @@ export function AppShell({
             <Messages
               dashboard={dashboard}
               demo={demo}
+              focus={overviewFocus}
               obtaining={loading}
               onMarkRead={onMarkMessageRead}
               onRefresh={onRefresh}
@@ -515,6 +701,7 @@ export function AppShell({
           ) : (
             <Settings
               mode={section === "appearance" ? "appearance" : "settings"}
+              onMode={onSection}
               user={user}
               demo={demo}
               refreshMinutes={refreshMinutes}
@@ -535,6 +722,7 @@ export function AppShell({
         </main>
       </div>
       {updater.keychainNoticeOpen && <UpdateKeychainNotice updater={updater} />}
+      {updater.visitNoticeOpen && <UpdateVisitNotice updater={updater} />}
       {classTarget && (
         <ClassPanel
           target={classTarget}
@@ -603,6 +791,63 @@ function UpdateKeychainNotice({ updater }: { updater: UpdaterController }) {
   );
 }
 
+function UpdateVisitNotice({ updater }: { updater: UpdaterController }) {
+  const update = updater.available;
+  if (!update) return null;
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) updater.cancelVisitNotice();
+      }}
+    >
+      <div
+        className="modal-card confirm-modal update-keychain-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="update-visit-title"
+      >
+        <div className="modal-head">
+          <div>
+            <h2 id="update-visit-title">Daymap {update.version} is available</h2>
+            <p>A newer build can be downloaded from the Daymap releases page.</p>
+          </div>
+        </div>
+        <div className="modal-body update-keychain-body">
+          <p>
+            Daymap can&apos;t install updates on this device itself. Open the download page to
+            get the new build?
+          </p>
+          {updater.error && (
+            <p className="settings-update-error" role="alert">
+              {updater.error}
+            </p>
+          )}
+        </div>
+        <div className="modal-footer">
+          <span />
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => updater.cancelVisitNotice()}
+            >
+              Not now
+            </button>
+            <button
+              type="button"
+              className="primary-button update-install-button"
+              onClick={() => void updater.openDownloadPage()}
+            >
+              Open download page
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function UpdateBanner({ updater }: { updater: UpdaterController }) {
   const update = updater.available;
   if (!update || updater.dismissed) return null;
@@ -634,7 +879,9 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
                 ? "Opening the installer and quitting Daymap."
                 : updater.downloading
                   ? "Downloading the installer to your Downloads folder."
-                  : "Download the installer here."}
+                  : updater.mobile
+                    ? "Open the download page to get the newest build."
+                    : "Download the installer here."}
             </span>
             <span className="update-banner-help">{help}</span>
           </>

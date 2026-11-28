@@ -1,8 +1,9 @@
-//! Optional Touch ID unlock for the saved session on macOS.
+//! Optional biometric unlock for the saved session: Touch ID on a Mac, Face ID
+//! on an iPhone.
 //!
 //! This is a user-interface gate, not keychain encryption. The session still
-//! lives in the operating system keychain, so the keychain's own access rules
-//! remain the security boundary.
+//! lives in the operating system keychain (the iOS keychain on a phone), so the
+//! keychain's own access rules remain the security boundary.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unlock {
@@ -16,10 +17,43 @@ pub enum Unlock {
     Locked,
 }
 
-/// Ask for Touch ID when it is available. `DeviceOwnerAuthentication` is used
-/// for the actual evaluation so macOS can offer the login password as a
-/// fallback and so a biometric lockout does not strand the user.
-#[cfg(target_os = "macos")]
+/// Which biometric this device offers, so Settings can name it instead of
+/// always saying Touch ID. Returns `face`, `touch`, `optic` or `none`.
+pub fn biometry_kind() -> &'static str {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        use objc2_local_authentication::{LAContext, LAPolicy, LABiometryType};
+
+        // SAFETY: the context is local and only queried.
+        let context = unsafe { LAContext::new() };
+        // `biometryType` is only filled in after a policy check, and on iOS it
+        // is the only way to tell Face ID from Touch ID.
+        if unsafe {
+            context.canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthenticationWithBiometrics)
+        }
+        .is_err()
+        {
+            return "none";
+        }
+        // SAFETY: reading a property on a live context.
+        match unsafe { context.biometryType() } {
+            LABiometryType::FaceID => "face",
+            LABiometryType::TouchID => "touch",
+            LABiometryType::OpticID => "optic",
+            _ => "none",
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    {
+        "none"
+    }
+}
+
+/// Ask for the device's biometric when it is available. `DeviceOwnerAuthentication`
+/// is used for the actual evaluation so the system can offer the login password
+/// (macOS) or the passcode (iOS) as a fallback, and so a biometric lockout does
+/// not strand the user.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn unlock_if_available() -> Unlock {
     use block2::RcBlock;
     use objc2::runtime::Bool;
@@ -66,7 +100,7 @@ pub fn unlock_if_available() -> Unlock {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn unlock_if_available() -> Unlock {
     Unlock::Unavailable
 }

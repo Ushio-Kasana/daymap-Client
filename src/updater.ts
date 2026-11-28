@@ -28,7 +28,20 @@ interface DownloadProgressEvent {
   total: number | null;
 }
 
-export type UpdatePlatform = "macos" | "windows" | "linux" | "other";
+export type UpdatePlatform =
+  | "macos"
+  | "windows"
+  | "linux"
+  | "ios"
+  | "android"
+  | "other";
+
+/// A phone cannot install a new build for itself: the update is fetched from
+/// the download page instead, so the update button opens it rather than
+/// downloading an installer.
+export function isMobilePlatform(platform: UpdatePlatform): boolean {
+  return platform === "ios" || platform === "android";
+}
 export type UpdateArch = "aarch64" | "x86_64" | "x86" | "other";
 
 export interface UpdateProgress {
@@ -61,10 +74,14 @@ export interface UpdaterController {
   error: string | null;
   dismissed: boolean;
   keychainNoticeOpen: boolean;
+  mobile: boolean;
+  visitNoticeOpen: boolean;
   checkForUpdates: (manual?: boolean) => Promise<void>;
   requestDownload: () => void;
   confirmDownload: () => Promise<void>;
   cancelKeychainNotice: () => void;
+  openDownloadPage: () => Promise<void>;
+  cancelVisitNotice: () => void;
   dismiss: () => void;
 }
 
@@ -94,6 +111,10 @@ export function currentPlatform(): UpdatePlatform {
   if (typeof navigator === "undefined") return "other";
   const userAgent = navigator.userAgent;
 
+  // iOS WebKit says "like Mac OS X" in its user agent, so the phone checks have
+  // to come first or an iPhone would be offered a DMG.
+  if (/Android/i.test(userAgent)) return "android";
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return "ios";
   if (/Windows/i.test(userAgent)) return "windows";
   if (/Macintosh|Mac OS X/i.test(userAgent)) return "macos";
   if (/Linux|X11/i.test(userAgent)) return "linux";
@@ -132,6 +153,10 @@ function platformExtensions(platform: UpdatePlatform): string[] {
       return [".dmg"];
     case "linux":
       return [".appimage", ".deb", ".rpm"];
+    case "ios":
+      return [".ipa"];
+    case "android":
+      return [".apk"];
     default:
       return [];
   }
@@ -162,6 +187,7 @@ function pickInstaller(
 }
 
 function downloadLabel(asset: GitHubAsset | undefined): string {
+  if (isMobilePlatform(currentPlatform())) return "Open download page";
   if (!asset) return "Open release";
   const dot = asset.name.lastIndexOf(".");
   const extension = dot >= 0 ? asset.name.slice(dot).toLowerCase() : "";
@@ -172,6 +198,10 @@ export function installHint(
   platform: UpdatePlatform,
   hasInstaller = true,
 ): string {
+  if (isMobilePlatform(platform)) {
+    return "Open the download page in your browser, then install the new build the same way you installed this one.";
+  }
+
   if (!hasInstaller) {
     return "No matching installer was found. Open the release page and choose the file for your computer.";
   }
@@ -226,6 +256,7 @@ export function useUpdater(): UpdaterController {
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [keychainNoticeOpen, setKeychainNoticeOpen] = useState(false);
+  const [visitNoticeOpen, setVisitNoticeOpen] = useState(false);
   const checkingRef = useRef(false);
   const autoCheckedRef = useRef(false);
   const platform = currentPlatform();
@@ -382,7 +413,15 @@ export function useUpdater(): UpdaterController {
     }
   }, [available, downloading, opening]);
 
+  const mobile = isMobilePlatform(platform);
+
   const requestDownload = useCallback(() => {
+    // A phone installs updates from the download page itself, so ask before
+    // opening it rather than downloading something it cannot install.
+    if (isMobilePlatform(platform)) {
+      setVisitNoticeOpen(true);
+      return;
+    }
     if (platform === "macos" && isTauri() && available?.downloadName) {
       setKeychainNoticeOpen(true);
       return;
@@ -397,8 +436,22 @@ export function useUpdater(): UpdaterController {
 
   const cancelKeychainNotice = useCallback(() => setKeychainNoticeOpen(false), []);
 
+  const openDownloadPage = useCallback(async () => {
+    if (!available) return;
+    setError(null);
+    try {
+      await openExternal(available.downloadUrl);
+      setVisitNoticeOpen(false);
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  }, [available]);
+
+  const cancelVisitNotice = useCallback(() => setVisitNoticeOpen(false), []);
+
   const dismiss = useCallback(() => {
     setKeychainNoticeOpen(false);
+    setVisitNoticeOpen(false);
     setDismissed(true);
   }, []);
 
@@ -414,10 +467,14 @@ export function useUpdater(): UpdaterController {
     error,
     dismissed,
     keychainNoticeOpen,
+    mobile,
+    visitNoticeOpen,
     checkForUpdates,
     requestDownload,
     confirmDownload,
     cancelKeychainNotice,
+    openDownloadPage,
+    cancelVisitNotice,
     dismiss,
   };
 }

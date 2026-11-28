@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type {
   AssessmentTask,
   ClassTarget,
@@ -8,6 +8,7 @@ import type {
   LocalProfile,
   OverdueSettings,
   Section,
+  TaskFilterId,
 } from "../types";
 import {
   attendanceLabel,
@@ -37,22 +38,35 @@ import {
 } from "../localProfile";
 import { SenderLabel } from "./SenderLabel";
 
+/// Where a summary card or a row on Overview takes the user. AppShell turns
+/// this into a page change plus the item to open there.
+export type OverviewOpen =
+  | { kind: "tasks"; filter: TaskFilterId }
+  | { kind: "task"; id: number }
+  | { kind: "messages" }
+  | { kind: "message"; id: number }
+  | { kind: "notices" };
+
 interface OverviewProps {
   dashboard: Dashboard;
   goTo: (section: Section) => void;
+  onOpen: (target: OverviewOpen) => void;
   obtaining: boolean;
   overdueSettings: OverdueSettings;
   profile: LocalProfile;
   onOpenClass?: (target: ClassTarget) => void;
+  headerActions?: ReactNode;
 }
 
 export function Overview({
   dashboard,
   goTo,
+  onOpen,
   obtaining,
   overdueSettings,
   profile,
   onOpenClass,
+  headerActions,
 }: OverviewProps) {
   const today = new Date();
   const upcoming = sortTasksByDue(
@@ -76,6 +90,7 @@ export function Overview({
         (parseDaymapDate(right.start)?.getTime() ?? 0),
     );
   const firstName = localDisplayName(dashboard.user, profile).split(/\s+/)[0];
+  const stats = profile.overviewStats;
 
   return (
     <div className="overview">
@@ -86,38 +101,59 @@ export function Overview({
           </h2>
           <p>{formatHeaderDate(today)}</p>
         </div>
+        {/* On a phone the top bar is gone, so the account and the refresh /
+            open actions live here instead. */}
+        {headerActions}
       </div>
 
-      <div className="stat-grid">
-        <StatCard
-          title="Due soon"
-          value={dueSoon.length}
-          detail="next 7 days"
-          icon="clock"
-          tint="#2e66de"
-        />
-        <StatCard
-          title="Overdue"
-          value={overdue.length}
-          detail="need attention"
-          icon="warning"
-          tint="#d94047"
-        />
-        <StatCard
-          title="Unread"
-          value={unread.length}
-          detail="messages"
-          icon="messages"
-          tint="#eb8c21"
-        />
-        <StatCard
-          title="Notices"
-          value={dashboard.notices.length}
-          detail="school updates"
-          icon="notices"
-          tint="#7b55d9"
-        />
-      </div>
+      {stats.length > 0 && (
+        <div
+          className="stat-grid"
+          data-count={stats.length}
+          style={{ "--stat-cols": stats.length } as CSSProperties}
+        >
+          {stats.includes("dueSoon") && (
+            <StatCard
+              title="Due soon"
+              value={dueSoon.length}
+              detail="next 7 days"
+              icon="clock"
+              tint="#2e66de"
+              onClick={() => onOpen({ kind: "tasks", filter: "upcoming" })}
+            />
+          )}
+          {stats.includes("overdue") && (
+            <StatCard
+              title="Overdue"
+              value={overdue.length}
+              detail="need attention"
+              icon="warning"
+              tint="#d94047"
+              onClick={() => onOpen({ kind: "tasks", filter: "overdue" })}
+            />
+          )}
+          {stats.includes("unread") && (
+            <StatCard
+              title="Unread"
+              value={unread.length}
+              detail="messages"
+              icon="messages"
+              tint="#eb8c21"
+              onClick={() => onOpen({ kind: "messages" })}
+            />
+          )}
+          {stats.includes("notices") && (
+            <StatCard
+              title="Notices"
+              value={dashboard.notices.length}
+              detail="school updates"
+              icon="notices"
+              tint="#7b55d9"
+              onClick={() => onOpen({ kind: "notices" })}
+            />
+          )}
+        </div>
+      )}
 
       <div className="overview-columns">
         <Card title="Up next" actionLabel="View all" onAction={() => goTo("tasks")}>
@@ -139,6 +175,7 @@ export function Overview({
                   task={task}
                   settings={overdueSettings}
                   profile={profile}
+                  onOpen={onOpen}
                 />
               ))}
             </div>
@@ -184,6 +221,7 @@ export function Overview({
                 message={message}
                 profile={profile}
                 user={dashboard.user}
+                onOpen={onOpen}
               />
             ))}
           </div>
@@ -199,22 +237,24 @@ function StatCard({
   detail,
   icon,
   tint,
+  onClick,
 }: {
   title: string;
   value: number;
   detail: string;
   icon: IconName;
   tint: string;
+  onClick: () => void;
 }) {
   return (
-    <div className="stat-card">
-      <div className="stat-icon" style={{ color: tint, background: `${tint}1c` }}>
+    <button type="button" className="stat-card" onClick={onClick} title={title}>
+      <span className="stat-icon" style={{ color: tint, background: `${tint}1c` }}>
         <Icon name={icon} size={20} />
-      </div>
+      </span>
       <strong>{value}</strong>
       <span className="stat-title">{title}</span>
       <small>{detail}</small>
-    </div>
+    </button>
   );
 }
 
@@ -249,14 +289,21 @@ function CompactTask({
   task,
   settings,
   profile,
+  onOpen,
 }: {
   task: AssessmentTask;
   settings: OverdueSettings;
   profile: LocalProfile;
+  onOpen: (target: OverviewOpen) => void;
 }) {
   const overdue = taskIsOverdue(task, settings);
   return (
-    <div className="task-compact">
+    <button
+      type="button"
+      className="task-compact"
+      onClick={() => onOpen({ kind: "task", id: task.id })}
+      title={task.name}
+    >
       <span className="task-dot" style={{ background: taskTint(profile, task) }} />
       <div className="task-compact-copy">
         <strong>{task.name}</strong>
@@ -271,7 +318,7 @@ function CompactTask({
       <span className={`task-time ${overdue ? "danger" : ""}`}>
         {formatDueLabel(parseDaymapDate(task.dueDate))}
       </span>
-    </div>
+    </button>
   );
 }
 
@@ -336,14 +383,21 @@ function MessageRow({
   message,
   profile,
   user,
+  onOpen,
 }: {
   message: DaymapMessage;
   profile: LocalProfile;
   user: Dashboard["user"];
+  onOpen: (target: OverviewOpen) => void;
 }) {
   const subject = decodeHtmlEntities(message.subject);
   return (
-    <div className="message-row">
+    <button
+      type="button"
+      className="message-row"
+      onClick={() => onOpen({ kind: "message", id: message.id })}
+      title={subject}
+    >
       <span className={`unread-dot ${message.read ? "read" : ""}`} />
       <div className="message-copy">
         <div className="message-meta">
@@ -358,6 +412,6 @@ function MessageRow({
           {stripHtml(message.text, 150) || "No preview available."}
         </p>
       </div>
-    </div>
+    </button>
   );
 }

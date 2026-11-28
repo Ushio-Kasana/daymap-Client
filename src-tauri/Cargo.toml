@@ -16,10 +16,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-glass-tabbar = { path = "plugins/glass-tabbar" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
-tokio = { version = "1", features = ["macros", "rt", "time", "fs", "io-util"] }
+tokio = { version = "1", features = ["macros", "rt", "time", "fs", "io-util", "net"] }
 url = "2"
 rand = "0.8"
 sha2 = "0.10"
@@ -34,7 +34,20 @@ open = "5"
 # VariantStrIter soundness backport applied; see vendor/glib/README.daymap.md.
 glib = { path = "vendor/glib" }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+# iOS and Android cannot read the system root store through rustls-native-certs
+# (the API it uses is macOS-only), so every HTTPS request failed there with
+# "invalid peer certificate: UnknownIssuer". Bundled Mozilla roots are used on
+# mobile; desktops keep trusting the operating system's store, including any
+# certificates a school installs itself.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+
+# LocalAuthentication is the same framework on macOS and iOS, so the biometric
+# unlock is built for both; the iPhone just shows a Face ID prompt instead.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = "0.3"

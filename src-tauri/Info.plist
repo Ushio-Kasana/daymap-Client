@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Sending or receiving a configuration broadcasts on the local network,
+	     which macOS asks permission for the first time. Without this key the
+	     request is denied and sharing fails. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Share your Daymap colours and settings with another device on the same Wi-Fi.</string>
+</dict>
+</plist>

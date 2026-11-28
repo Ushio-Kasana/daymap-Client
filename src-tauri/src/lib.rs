@@ -8,6 +8,7 @@ mod models;
 mod overdue;
 mod prefs;
 mod retry;
+mod share;
 mod touch_id;
 mod updates;
 
@@ -17,7 +18,7 @@ use assignments::{
 };
 use classes::{load_class_note, load_class_overview, load_lesson_files};
 use auth::{
-    begin_sign_in, cached_timetable_week, cancel_sign_in, load_cached_dashboard, load_dashboard,
+    begin_sign_in, biometry_kind, cached_timetable_week, cancel_sign_in, load_cached_dashboard, load_dashboard,
     load_folder_messages, load_message_folders, load_message_recipients, load_timetable,
     open_auth_window, open_external, reset_cache, restore_session, search_contacts,
     send_new_message, send_reply, set_touch_id_enabled, sign_out, sync_mailbox,
@@ -25,12 +26,14 @@ use auth::{
 };
 use overdue::{load_overdue_settings, save_overdue_settings};
 use prefs::{host_arch, load_cache_settings, save_cache_settings};
+use share::{export_config_file, share_cancel, share_receive_config, share_send_config};
 use updates::{download_update, open_update_installer, quit_app};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_glass_tabbar::init())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             begin_sign_in,
@@ -39,6 +42,7 @@ pub fn run() {
             restore_session,
             touch_id_enabled,
             set_touch_id_enabled,
+            biometry_kind,
             load_overdue_settings,
             save_overdue_settings,
             load_cache_settings,
@@ -70,6 +74,10 @@ pub fn run() {
             download_update,
             open_update_installer,
             host_arch,
+            share_send_config,
+            share_receive_config,
+            share_cancel,
+            export_config_file,
             quit_app
         ])
         .run(tauri::generate_context!())

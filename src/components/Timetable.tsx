@@ -35,6 +35,7 @@ import type {
   DiaryItem,
   LocalProfile,
 } from "../types";
+import { useNarrowScreen } from "../useNarrowScreen";
 import { ColourSwatches } from "./ColourSwatches";
 
 type ViewMode = "day" | "week";
@@ -135,6 +136,7 @@ export function Timetable({
   onProfileChange,
 }: TimetableProps) {
   const [day, setDay] = useState(() => startOfDay(new Date()));
+  const narrow = useNarrowScreen();
   // Day view is the default; the saved view is used only when the user asked
   // for the last one to be remembered in Appearance.
   const [view, setView] = useState<ViewMode>(
@@ -548,6 +550,48 @@ export function Timetable({
           <span className="spinner large" />
           <strong>Loading timetable</strong>
           <span>{weekRangeLabel(selectedWeek)}</span>
+        </div>
+      ) : view === "week" && narrow ? (
+        /* Seven columns cannot work on a phone, so the week becomes a stacked
+           agenda: one section per day, full width, tap the header for the day. */
+        <div className="week-agenda">
+          {weekDays.map((date) => {
+            const dayLessons = lessonsFor(date);
+            const today = sameDay(date, new Date());
+            return (
+              <section
+                key={date.toISOString()}
+                className={`week-agenda-day ${today ? "today" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="week-agenda-head"
+                  onClick={() => {
+                    setDay(startOfDay(date));
+                    setView("day");
+                  }}
+                >
+                  <span>{today ? "TODAY" : formatWeekday(date)}</span>
+                  <strong>{formatDayNumber(date)}</strong>
+                  <Icon name="right" size={13} />
+                </button>
+                {dayLessons.length === 0 ? (
+                  <span className="week-empty">No lessons</span>
+                ) : (
+                  <div className="week-lessons">
+                    {dayLessons.map((lesson) => (
+                      <WeekLesson
+                        key={lesson.id}
+                        lesson={lesson}
+                        onOpenClass={onOpenClass}
+                        profile={profile}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
         </div>
       ) : view === "week" ? (
         <div

@@ -4,6 +4,78 @@ All notable changes to Daymap Client are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+#### iPhone and Android
+
+- **Phone builds.** The same codebase now builds for iPhone and Android alongside macOS,
+  Windows and Linux. The phone interface is the app rearranged for a small screen: the
+  sidebar becomes a floating tab bar, the top bar steps aside so each page carries its own
+  heading, and Tasks, Messages and Notices show one pane at a time, with the list filling the
+  screen and a back button returning to it.
+- **Liquid Glass tab bar on iOS.** On iOS the bar is drawn by a small Tauri plugin in Swift
+  instead of by the webview, using the system's Liquid Glass material on iOS 26 and later and
+  the chrome material below that, with SF Symbols for the sections and a tinted pill behind the
+  selected one. Every other platform keeps the CSS bar.
+- **Appearance inside Settings on a phone.** Settings and Appearance share one tab behind a
+  switch, so the tab bar keeps six entries. The desktop sidebar still lists Appearance on its
+  own.
+- **Face ID.** The unlock setting is named after the biometric the device actually has — Face
+  ID on an iPhone, Touch ID on a Mac — and the iPhone keeps its saved session in the iOS
+  keychain.
+- **Updates on a phone.** Daymap cannot install its own update on a phone, so a newer release
+  asks whether to open the download page and opens it in the browser only if the answer is
+  yes. The iPhone's user agent claims to be a Mac, which used to make it offer a DMG; the
+  mobile platforms are now detected first.
+- **Landscape.** A phone held sideways has a laptop-shaped screen, so it gets the laptop
+  layout — sidebar, top bar and two panes, with a narrower sidebar and safe-area insets — while
+  a phone held upright keeps the phone arrangement.
+- **Swipe down to refresh** at the top of any page, replacing the refresh button the phone top
+  bar took away.
+
+#### Configuration on another device
+
+- **Share configuration over Wi-Fi.** Settings gained a **Share configuration** card: one
+  device announces itself on the local network, the other finds it and asks before applying
+  anything. The theme, saved gradients, accent, background, display name and picture, class and
+  teacher names, icons and colours, and the interface preferences travel. Nothing from Daymap
+  does — no account, no session, no cached school data.
+- **Export and import a configuration file.** The same document can be written to Downloads
+  (or to the app's own folder on a phone, visible in Files) and opened on a device that is not
+  on the same network. Import reads the file through the webview's own file picker, so one code
+  path serves every platform.
+
+### Changed
+
+- **Biometric unlock is shared between macOS and iOS.** `touch_id.rs` builds for both, since
+  both platforms use LocalAuthentication; Settings reports which biometric the device has
+  instead of always saying Touch ID, and a failed unlock names it too.
+- **Certificate roots are chosen per target.** iOS and Android cannot read the system root
+  store through the macOS-only API `rustls-native-certs` uses, so they use bundled Mozilla
+  roots while desktops keep trusting the operating system store, including certificates a
+  school installs itself.
+- **The phone layout is portrait-only.** The phone breakpoint now requires a portrait-shaped
+  screen, so a sideways phone and a foldable fall back to the laptop layout instead of the
+  phone one.
+- **Phone builds come from the build workflow.** A manual run now also produces one universal
+  Android APK — `minSdkVersion` 24 (Android 7.0), `targetSdkVersion` 37, and arm64, armv7 and
+  x86_64 code in one file, signed with the v1, v2 and v3 schemes so older installers accept it
+  — and an unsigned iOS IPA with a 15.0 deployment target. Both are uploaded as workflow
+  artifacts on every run and attached to the release when a tag is given; the APK falls back
+  to a throwaway signing key when no keystore secrets are configured.
+
+### Fixed
+
+- **HTTPS failed on iOS.** Every request to a school's Daymap host stopped with
+  `invalid peer certificate: UnknownIssuer`, so sign-in reported that the school couldn't be
+  reached. The root store above fixes it.
+- **A phone was offered a desktop installer.** The iPhone's user agent says "like Mac OS X",
+  so the update check matched macOS and pointed at a DMG.
+- **A command with no parameters lost its name in release builds.** `biometry_kind` needed an
+  unused `AppHandle` parameter, like `host_arch` before it, or `invoke` could never find it.
+
 ## [0.1.9] - 2026-11-28
 
 ### Added

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { errorText, invoke } from "../api";
 import {
@@ -87,6 +93,9 @@ export function ClassPanel({
   const name = overview?.name ?? target.className ?? "Class";
   const displayName = classNameFor(profile, name, overview?.code ?? target.classCode) || name;
   const classIcon = classIconFor(profile, name, overview?.code ?? target.classCode);
+  // The class colour marks the sheet with its stripe and title only: tinting
+  // the whole surface left the dialog a different colour from the theme.
+  const classTint = classTintFor(profile, name, overview?.code ?? target.classCode);
 
   return (
     <div
@@ -103,16 +112,7 @@ export function ClassPanel({
       >
         <div className="modal-head class-modal-head">
           <div className="class-modal-title">
-            <span
-              className="class-modal-stripe"
-              style={{
-                background: classTintFor(
-                  profile,
-                  overview?.name ?? target.className,
-                  overview?.code ?? target.classCode,
-                )
-              }}
-            />
+            <span className="class-modal-stripe" style={{ background: classTint }} />
             <div>
               <h2 id="class-modal-title">
                 {classIcon && <span className="class-icon">{classIcon}</span>}

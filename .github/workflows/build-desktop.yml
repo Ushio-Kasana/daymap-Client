@@ -1,4 +1,4 @@
-name: Build desktop apps
+name: Build desktop and mobile apps
 
 on:
   workflow_dispatch:
@@ -141,3 +141,194 @@ jobs:
           uploadWorkflowArtifacts: true
           retryAttempts: 2
           args: --target ${{ matrix.target }}
+
+  # Android 7.0 (API 24) is the oldest version Tauri supports, and it is what
+  # tauri.conf.json asks for, so the APK installs on old phones as well as new
+  # ones. One universal APK carries arm64, armv7 and x86_64 code.
+  android:
+    name: Android APK (Android 7.0+, universal)
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # Tauri needs the platform and build tools the generated Gradle project
+      # asks for (compileSdk 37) plus a side-by-side NDK for linking the Rust
+      # libraries. It also looks for cmdline-tools/bin/sdkmanager, a path that
+      # current cmdline-tools releases no longer ship.
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          mkdir -p "$sdk/cmdline-tools/bin"
+          ln -sf ../latest/bin/sdkmanager "$sdk/cmdline-tools/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+          ndk_dir="$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$ndk_dir" ]; then
+            ndk_version="$("$sdkmanager" --list 2>/dev/null \
+              | awk -F'|' '/[;]ndk;|^ *ndk;/ { gsub(/ /, "", $1); print $1 }' \
+              | cut -d';' -f2 | sort -V | tail -1)"
+            echo "Installing NDK $ndk_version"
+            "$sdkmanager" --install "ndk;$ndk_version" > /dev/null
+            ndk_dir="$sdk/ndk/$ndk_version"
+          fi
+          echo "Using NDK at $ndk_dir"
+          "$sdkmanager" --install "platform-tools" "platforms;android-37" "build-tools;37.0.0" > /dev/null
+          {
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+            echo "NDK_HOME=$ndk_dir"
+            echo "ANDROID_NDK_HOME=$ndk_dir"
+          } >> "$GITHUB_ENV"
+
+      - name: Build unsigned APK
+        run: |
+          cd src-tauri
+          CI=true npx tauri android init --ci
+          CI=true npx tauri android build --apk --target aarch64 armv7 x86_64
+
+      # Release APKs come out unsigned. With no signing secrets the APK is
+      # signed with a throwaway key so it still installs on a test phone; add
+      # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS
+      # and ANDROID_KEY_PASSWORD to sign with the real release key instead.
+      # v1 and v2 signatures keep it installable on older Android releases.
+      - name: Sign the APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          release_dir="src-tauri/gen/android/app/build/outputs/apk/universal/release"
+          unsigned="$(ls "$release_dir"/*-unsigned.apk | head -1)"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android.keystore
+            store_pass="$ANDROID_KEYSTORE_PASSWORD"
+            key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            alias="$ANDROID_KEY_ALIAS"
+          else
+            keytool -genkeypair -keystore android.keystore -storepass daymap-testing \
+              -alias daymap-testing -keypass daymap-testing -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=Daymap Test Build" > /dev/null 2>&1
+            store_pass=daymap-testing
+            key_pass=daymap-testing
+            alias=daymap-testing
+          fi
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p artifacts
+          "$build_tools/zipalign" -f 4 "$unsigned" artifacts/aligned.apk
+          "$build_tools/apksigner" sign --ks android.keystore \
+            --ks-pass "pass:$store_pass" --key-pass "pass:$key_pass" \
+            --ks-key-alias "$alias" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "artifacts/Daymap_${version}_android.apk" artifacts/aligned.apk
+          rm -f artifacts/aligned.apk android.keystore
+          "$build_tools/apksigner" verify --print-certs "artifacts/Daymap_${version}_android.apk" | sed -n '1,4p'
+          "$build_tools/aapt2" dump badging "artifacts/Daymap_${version}_android.apk" \
+            | grep -E "^(package|sdkVersion|targetSdkVersion):"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/Daymap_*_android.apk
+          if-no-files-found: error
+
+  # There is no Apple certificate in CI, so the IPA is unsigned: it installs
+  # only after it is signed with a development team, for example in Xcode.
+  # Its deployment target comes from tauri.conf.json (iOS 15.0).
+  ios:
+    name: iOS IPA (unsigned)
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # Optional: set a repository variable APPLE_TEAM_ID to bake the team into
+      # the generated project. Signing is still skipped, so no Apple account is
+      # needed to build the IPA.
+      - name: Build unsigned IPA
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          cd src-tauri
+          CI=true npx tauri ios init --ci
+          if [ -n "${APPLE_TEAM_ID:-}" ]; then
+            CI=true npx tauri ios build --ci --no-sign \
+              --config "{\"bundle\":{\"iOS\":{\"developmentTeam\":\"$APPLE_TEAM_ID\"}}}"
+          else
+            CI=true npx tauri ios build --ci --no-sign
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: src-tauri/gen/apple/build/arm64/*.ipa
+          if-no-files-found: error
+
+  # The desktop jobs create the release, so this waits for all of them before
+  # adding the phone builds to it.
+  attach-phone-builds:
+    name: Attach phone builds to the release
+    if: inputs.release_tag != ''
+    needs: [build, android, ios]
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: phone-builds
+          merge-multiple: true
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: gh release upload "$RELEASE_TAG" phone-builds/* --clobber

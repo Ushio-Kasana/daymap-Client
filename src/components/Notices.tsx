@@ -7,6 +7,7 @@ import {
 } from "../dates";
 import { Icon } from "../icons";
 import type { Dashboard, DaymapMessage } from "../types";
+import { useNarrowScreen } from "../useNarrowScreen";
 import { MessageDetail } from "./Messages";
 
 export function Notices({
@@ -19,19 +20,28 @@ export function Notices({
   obtaining: boolean;
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const narrow = useNarrowScreen();
 
+  // On a phone the list and the notice are separate screens, so nothing is
+  // opened until the user taps a notice.
   useEffect(() => {
+    if (narrow) {
+      if (selectedId !== null && !dashboard.notices.some((notice) => notice.id === selectedId)) {
+        setSelectedId(null);
+      }
+      return;
+    }
     if (selectedId !== null && dashboard.notices.some((notice) => notice.id === selectedId)) {
       return;
     }
     setSelectedId(dashboard.notices[0]?.id ?? null);
-  }, [dashboard.notices, selectedId]);
+  }, [dashboard.notices, selectedId, narrow]);
 
   const selectedNotice =
     dashboard.notices.find((notice) => notice.id === selectedId) ?? null;
 
   return (
-    <div className="notices-layout">
+    <div className={`notices-layout ${selectedNotice ? "show-detail" : ""}`}>
       <section className="notice-list-panel">
         <div className="notice-list-heading">
           <span>School notices</span>
@@ -62,6 +72,16 @@ export function Notices({
       </section>
 
       <section className="message-detail-panel">
+        {selectedNotice && (
+          <button
+            type="button"
+            className="mobile-back"
+            onClick={() => setSelectedId(null)}
+          >
+            <Icon name="left" size={15} />
+            <span>All notices</span>
+          </button>
+        )}
         {selectedNotice ? (
           <MessageDetail
             message={selectedNotice}

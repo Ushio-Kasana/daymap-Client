@@ -7,6 +7,7 @@ import type {
   LocalProfile,
   MainSection,
   MessagePreview,
+  OverviewStat,
   SavedGradient,
   Section,
   TaskFilterId,
@@ -57,7 +58,14 @@ export const MAIN_SECTIONS: MainSection[] = [
 
 const SECTION_OPTIONS: Section[] = [...MAIN_SECTIONS, "appearance", "settings"];
 const DENSITY_OPTIONS: Density[] = ["comfortable", "compact"];
-const TEXT_SIZE_OPTIONS: TextSize[] = ["small", "medium", "large"];
+const TEXT_SIZE_OPTIONS: TextSize[] = ["small", "medium", "large", "xlarge"];
+const FONT_OPTIONS: LocalProfile["font"][] = [
+  "system",
+  "rounded",
+  "serif",
+  "mono",
+  "dyslexia",
+];
 const FIT_OPTIONS: BackgroundFit[] = ["cover", "contain"];
 const TASK_FILTER_OPTIONS: TaskFilterId[] = [
   "upcoming",
@@ -68,6 +76,13 @@ const TASK_FILTER_OPTIONS: TaskFilterId[] = [
 const TASK_SORT_OPTIONS: TaskSort[] = ["due", "class", "name"];
 const TASK_GROUP_OPTIONS: TaskGrouping[] = ["date", "class"];
 const MESSAGE_PREVIEW_OPTIONS: MessagePreview[] = ["full", "subject", "compact"];
+/// The Overview summary cards, in the order they are shown.
+export const OVERVIEW_STAT_OPTIONS: OverviewStat[] = [
+  "dueSoon",
+  "overdue",
+  "unread",
+  "notices",
+];
 const TIMETABLE_VIEW_OPTIONS: TimetableView[] = ["day", "week"];
 
 export function emptyLocalProfile(): LocalProfile {
@@ -87,6 +102,7 @@ export function emptyLocalProfile(): LocalProfile {
     gradientPresets: [],
     density: "comfortable",
     textSize: "medium",
+    font: "system",
     reduceMotion: false,
     reduceTransparency: false,
     sidebarCollapsed: false,
@@ -94,6 +110,7 @@ export function emptyLocalProfile(): LocalProfile {
     sectionOrder: [...MAIN_SECTIONS],
     defaultSection: "overview",
     showBadges: true,
+    overviewStats: [...OVERVIEW_STAT_OPTIONS],
     timetableSaveView: false,
     timetableView: "day",
     taskSaveView: false,
@@ -312,6 +329,14 @@ function cleanSectionOrder(value: unknown): MainSection[] {
   return order;
 }
 
+/// Unknown or missing values fall back to every card on, so an existing
+/// profile keeps the four cards it always had.
+function cleanOverviewStats(value: unknown): OverviewStat[] {
+  if (!Array.isArray(value)) return [...OVERVIEW_STAT_OPTIONS];
+  const allowed = new Set<string>(value.filter((entry) => typeof entry === "string"));
+  return OVERVIEW_STAT_OPTIONS.filter((stat) => allowed.has(stat));
+}
+
 function cleanGradientPresets(value: unknown): SavedGradient[] {
   if (!Array.isArray(value)) return [];
   const presets: SavedGradient[] = [];
@@ -396,6 +421,7 @@ export function sanitizeLocalProfile(value: unknown): LocalProfile {
     gradientPresets: cleanGradientPresets(record.gradientPresets),
     density: oneOf(record.density, DENSITY_OPTIONS, "comfortable"),
     textSize: oneOf(record.textSize, TEXT_SIZE_OPTIONS, "medium"),
+    font: oneOf(record.font, FONT_OPTIONS, "system"),
     reduceMotion: record.reduceMotion === true,
     reduceTransparency: record.reduceTransparency === true,
     sidebarCollapsed: record.sidebarCollapsed === true,
@@ -403,6 +429,7 @@ export function sanitizeLocalProfile(value: unknown): LocalProfile {
     sectionOrder: cleanSectionOrder(record.sectionOrder),
     defaultSection: oneOf(record.defaultSection, SECTION_OPTIONS, "overview"),
     showBadges: record.showBadges !== false,
+    overviewStats: cleanOverviewStats(record.overviewStats),
     timetableSaveView: record.timetableSaveView === true,
     timetableView: oneOf(record.timetableView, TIMETABLE_VIEW_OPTIONS, "day"),
     taskSaveView: record.taskSaveView === true,
