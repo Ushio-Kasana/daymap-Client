@@ -347,4 +347,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
-        run: gh release upload "$RELEASE_TAG" phone-builds/* --clobber
+          GH_REPO: ${{ github.repository }}
+        # No checkout in this job, so gh needs the repository named explicitly.
+        run: gh release upload "$RELEASE_TAG" phone-builds/* --repo "$GH_REPO" --clobber
