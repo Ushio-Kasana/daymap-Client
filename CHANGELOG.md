@@ -4,7 +4,7 @@ All notable changes to Daymap Client are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-28
 
 ### Added
 
@@ -396,7 +396,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.0
 [0.1.9]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.9
 [0.1.8]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.8
 [0.1.7]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.7
