@@ -8,7 +8,6 @@ import {
   sameDay,
   startOfDay,
   addDays,
-  classTint,
   normalizeClassLabel,
   taskHasOverdueOverride,
   taskIsClassMuted,
@@ -17,6 +16,13 @@ import {
   taskShortStatus,
 } from "../dates";
 import { Icon } from "../icons";
+import {
+  classIconFor,
+  classNameFor,
+  taskTint,
+  teacherDisplayName,
+  withTaskColour,
+} from "../localProfile";
 import type {
   AssessmentTask,
   AssignmentBundle,
@@ -24,10 +30,26 @@ import type {
   AssignmentResult,
   ClassTarget,
   Dashboard,
+  LocalProfile,
   OverdueSettings,
+  TaskFilterId,
+  TaskGrouping,
+  TaskSort,
 } from "../types";
+import { ColourSwatches } from "./ColourSwatches";
 
-type TaskFilter = "upcoming" | "overdue" | "completed" | "all";
+type TaskFilter = TaskFilterId;
+
+const SORTS: Array<{ id: TaskSort; label: string }> = [
+  { id: "due", label: "Due date" },
+  { id: "class", label: "Class" },
+  { id: "name", label: "Name" },
+];
+
+const GROUPS: Array<{ id: TaskGrouping; label: string }> = [
+  { id: "date", label: "Date" },
+  { id: "class", label: "Class" },
+];
 
 const FILTERS: Array<{ id: TaskFilter; label: string }> = [
   { id: "upcoming", label: "Upcoming" },
@@ -48,24 +70,54 @@ export function Tasks({
   overdueSettings,
   onOverdueSettingsChange,
   onOpenClass,
+  profile,
+  onProfileChange,
 }: {
   dashboard: Dashboard;
   obtaining: boolean;
   overdueSettings: OverdueSettings;
   onOverdueSettingsChange: (settings: OverdueSettings) => void;
   onOpenClass?: (target: ClassTarget) => void;
+  profile: LocalProfile;
+  onProfileChange: (profile: LocalProfile) => void;
 }) {
-  const [filter, setFilter] = useState<TaskFilter>("upcoming");
+  const [filter, setFilter] = useState<TaskFilter>(
+    profile.taskSaveView ? profile.taskFilter : "upcoming",
+  );
+  const [sort, setSort] = useState<TaskSort>(
+    profile.taskSaveView ? profile.taskSort : "due",
+  );
+  const [grouping, setGrouping] = useState<TaskGrouping>(
+    profile.taskSaveView ? profile.taskGrouping : "date",
+  );
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+
+  // Only write the view back when the user asked for it to be remembered.
+  useEffect(() => {
+    if (!profile.taskSaveView) return;
+    if (
+      profile.taskFilter === filter &&
+      profile.taskSort === sort &&
+      profile.taskGrouping === grouping
+    ) {
+      return;
+    }
+    onProfileChange({
+      ...profile,
+      taskFilter: filter,
+      taskSort: sort,
+      taskGrouping: grouping,
+    });
+  }, [filter, sort, grouping, profile.taskSaveView]);
 
   const filtered = useMemo(
     () => filterTasks(dashboard.tasks, filter, query, overdueSettings),
     [dashboard.tasks, filter, query, overdueSettings],
   );
   const groups = useMemo(
-    () => groupTasks(filtered, filter, overdueSettings),
-    [filtered, filter, overdueSettings],
+    () => groupTasks(filtered, filter, overdueSettings, grouping, sort, profile),
+    [filtered, filter, overdueSettings, grouping, sort, profile],
   );
 
   useEffect(() => {
@@ -112,6 +164,38 @@ export function Tasks({
               </button>
             )}
           </div>
+          <div className="task-view-row">
+            <label className="task-view-field">
+              <span>Sort</span>
+              <select
+                className="task-select"
+                value={sort}
+                onChange={(event) => setSort(event.target.value as TaskSort)}
+                aria-label="Sort tasks"
+              >
+                {SORTS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="task-view-field">
+              <span>Group by</span>
+              <select
+                className="task-select"
+                value={grouping}
+                onChange={(event) => setGrouping(event.target.value as TaskGrouping)}
+                aria-label="Group tasks"
+              >
+                {GROUPS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
 
         <div className="task-list-scroll">
@@ -144,11 +228,18 @@ export function Tasks({
                     className={`task-list-row ${selectedId === task.id ? "selected" : ""}`}
                     onClick={() => setSelectedId(task.id)}
                   >
-                    <span className="task-list-stripe" style={{ background: classTint(task.className) }} />
+                    <span
+                      className="task-list-stripe"
+                      style={{ background: taskTint(profile, task) }}
+                    />
                     <span className="task-list-copy">
                       <strong>{task.name}</strong>
                       <small>
-                        {task.className || "Assessment"}
+                        {(() => {
+                          const icon = classIconFor(profile, task.className, task.classCode);
+                          return icon ? <span className="class-icon">{icon}</span> : null;
+                        })()}
+                        {classNameFor(profile, task.className, task.classCode) || "Assessment"}
                         {task.type ? ` · ${task.type}` : ""}
                       </small>
                     </span>
@@ -180,6 +271,8 @@ export function Tasks({
             overdueSettings={overdueSettings}
             onOverdueSettingsChange={onOverdueSettingsChange}
             onOpenClass={onOpenClass}
+            profile={profile}
+            onProfileChange={onProfileChange}
           />
         ) : (
           <div className="empty-state">
@@ -199,16 +292,23 @@ function TaskDetail({
   overdueSettings,
   onOverdueSettingsChange,
   onOpenClass,
+  profile,
+  onProfileChange,
 }: {
   task: AssessmentTask;
   schoolCode?: string | null;
   overdueSettings: OverdueSettings;
   onOverdueSettingsChange: (settings: OverdueSettings) => void;
   onOpenClass?: (target: ClassTarget) => void;
+  profile: LocalProfile;
+  onProfileChange: (profile: LocalProfile) => void;
 }) {
   const overdue = taskIsOverdue(task, overdueSettings);
   const complete = taskIsComplete(task);
   const className = task.className?.trim() || task.classCode?.trim() || "";
+  const classLabel = classNameFor(profile, task.className, task.classCode);
+  const classIcon = classIconFor(profile, task.className, task.classCode);
+  const teacherLabel = teacherDisplayName(profile, task.teacherName);
   const mutedClass = taskIsClassMuted(task, overdueSettings);
   const locallyNotOverdue = taskHasOverdueOverride(task, overdueSettings);
   const statusTint = overdue ? "var(--danger)" : complete ? "var(--success)" : "var(--accent)";
@@ -351,18 +451,20 @@ function TaskDetail({
           <button
             type="button"
             className="pill outline pill-button"
-            style={{ color: classTint(task.className || task.classCode) }}
-            title={`Open ${task.className || task.classCode}`}
+            style={{ color: taskTint(profile, task) }}
+            title={`Open ${classLabel}`}
             onClick={() =>
               onOpenClass({ className: task.className, classCode: task.classCode })
             }
           >
-            {(task.className || task.classCode || "").toUpperCase()}
+            {classIcon && <span className="class-icon">{classIcon}</span>}
+            {classLabel.toUpperCase()}
           </button>
         ) : (
-          task.className && (
-            <span className="pill outline" style={{ color: classTint(task.className) }}>
-              {task.className.toUpperCase()}
+          (task.className || task.classCode) && (
+            <span className="pill outline" style={{ color: taskTint(profile, task) }}>
+              {classIcon && <span className="class-icon">{classIcon}</span>}
+              {classLabel.toUpperCase()}
             </span>
           )
         )}
@@ -389,7 +491,7 @@ function TaskDetail({
           <span>
             {locallyNotOverdue
               ? "You marked this task as not overdue on this computer."
-              : `Overdue is muted for ${className || "this class"} on this computer.`}
+              : `Overdue is muted for ${classLabel || "this class"} on this computer.`}
           </span>
         </div>
       )}
@@ -400,8 +502,8 @@ function TaskDetail({
           label="Set date"
           value={task.setDate ? formatDueLabel(parseDaymapDate(task.setDate)) : "—"}
         />
-        <DetailRow label="Class" value={task.className || "—"} />
-        <DetailRow label="Teacher" value={task.teacherName || "—"} />
+        <DetailRow label="Class" value={classLabel || "—"} />
+        <DetailRow label="Teacher" value={teacherLabel || "—"} />
         {(task.workReceived || assignment?.workReceived) && (
           <DetailRow
             label="Work received"
@@ -498,6 +600,17 @@ function TaskDetail({
           <span>{actionMessage}</span>
         </div>
       )}
+
+      <div className="task-colour-row">
+        <span>Assignment colour</span>
+        <ColourSwatches
+          label={`Colour for ${task.name}`}
+          value={profile.taskColours?.[String(task.id)] ?? ""}
+          onPick={(colour) =>
+            onProfileChange(withTaskColour(profile, task.id, colour))
+          }
+        />
+      </div>
 
       <div className="detail-actions">
         {task.overdue && (
@@ -723,17 +836,54 @@ function filterTasks(
   );
 }
 
+function sortTasks(tasks: AssessmentTask[], sort: TaskSort): AssessmentTask[] {
+  const list = [...tasks];
+  if (sort === "class") {
+    return list.sort((left, right) =>
+      (left.className ?? "").localeCompare(right.className ?? ""),
+    );
+  }
+  if (sort === "name") {
+    return list.sort((left, right) => left.name.localeCompare(right.name));
+  }
+  return list.sort(
+    (left, right) =>
+      (parseDaymapDate(left.dueDate)?.getTime() ?? Number.MAX_SAFE_INTEGER) -
+      (parseDaymapDate(right.dueDate)?.getTime() ?? Number.MAX_SAFE_INTEGER),
+  );
+}
+
 function groupTasks(
   tasks: AssessmentTask[],
   filter: TaskFilter,
   settings: OverdueSettings,
+  grouping: TaskGrouping,
+  sort: TaskSort,
+  profile: LocalProfile,
 ): TaskGroup[] {
+  if (grouping === "class") {
+    const groups = new Map<string, AssessmentTask[]>();
+    for (const task of sortTasks(tasks, sort)) {
+      const label =
+        classNameFor(profile, task.className, task.classCode) || "Other";
+      const existing = groups.get(label);
+      if (existing) existing.push(task);
+      else groups.set(label, [task]);
+    }
+    return [...groups.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([title, values]) => ({ id: `class:${title}`, title, tasks: values }));
+  }
+
   if (filter === "completed") {
-    const sorted = [...tasks].sort(
-      (left, right) =>
-        (parseDaymapDate(right.dueDate)?.getTime() ?? 0) -
-        (parseDaymapDate(left.dueDate)?.getTime() ?? 0),
-    );
+    const sorted =
+      sort === "due"
+        ? [...tasks].sort(
+            (left, right) =>
+              (parseDaymapDate(right.dueDate)?.getTime() ?? 0) -
+              (parseDaymapDate(left.dueDate)?.getTime() ?? 0),
+          )
+        : sortTasks(tasks, sort);
     return sorted.length ? [{ id: "done", title: "Completed", tasks: sorted }] : [];
   }
 
@@ -785,10 +935,6 @@ function groupTasks(
     .map(([title, values]) => ({
       id: title,
       title,
-      tasks: [...values].sort(
-        (left, right) =>
-          (parseDaymapDate(left.dueDate)?.getTime() ?? Number.MAX_SAFE_INTEGER) -
-          (parseDaymapDate(right.dueDate)?.getTime() ?? Number.MAX_SAFE_INTEGER),
-      ),
+      tasks: sortTasks(values, sort),
     }));
 }

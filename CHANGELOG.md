@@ -4,6 +4,146 @@ All notable changes to Daymap Client are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.9] - 2026-11-28
+
+### Added
+
+#### Appearance page
+
+- **Appearance** is a new page between the five main pages and Settings, holding every visual
+  preference so Settings stays about the account, caching, updates and privacy. The top of
+  the page previews the current name, avatar, theme and background.
+- **Theme tiles.** Ten choices, each with a gradient preview and three palette chips: System
+  (follows the operating system), Light, Dark, Blue, Cyan, Pink, Purple, Teal, Green and
+  Violet hour. The seven colour themes paint the window with a soft gradient behind frosted
+  panels; System, Light and Dark keep the plain palette. Colour themes can be combined with a
+  wallpaper picture, but not with one of the built-in backgrounds.
+- **Advanced gradient editor.** Build a theme from two to five colours, give each one a place
+  from 0 to 100 along the gradient, set the direction from 0 to 360 degrees, and soften joins
+  with up to 50 px of blur. The editor always works on the gradient the current theme paints,
+  so a saved gradient is edited in place rather than forked.
+- **Saved gradients.** A gradient can be saved under a name and then appears as an extra theme
+  tile beside the presets. Tiles can be selected or deleted, and deleting the tile in use
+  returns to the working Advanced gradient.
+- **Accent colour.** Choose one of eight accent colours, a custom colour, or no override, so
+  the accent can differ from the theme's own.
+- **Backgrounds.** Six built-in backgrounds (Aurora, Sunset, Deep water, Canopy, Mesh and
+  Violet hour) or a picture from this computer. A picture can fill the window or be shown
+  whole, can extend behind the sidebar and top bar instead of staying in the page area, can
+  be dimmed from 0 to 90, and can be softened by up to 40 px. Pictures up to 16 MB are
+  accepted, resized to 1600 px and stored compressed on this computer; they are never
+  uploaded.
+- **Local profile.** A display name that replaces the Daymap name (including on messages the
+  account sent), an avatar colour, or a profile picture from this computer. Pictures up to
+  8 MB are cropped square at 256 px and stored locally.
+- **Reset local profile** restores the Daymap name and default avatar and clears the theme,
+  wallpaper, accent, saved gradients, density, text size, motion and transparency settings,
+  sidebar, page order, hidden pages, start page, view defaults, message preview, class and
+  teacher names, class icons and every colour tag. It is only shown when the profile differs
+  from the defaults.
+
+#### Sidebar and pages
+
+- Overview, Tasks, Messages, Notices and Timetable can be reordered with up/down controls and
+  hidden with a switch; Appearance and Settings stay pinned at the bottom.
+- Any page can be chosen as the one Daymap opens on, including Appearance or Settings. If the
+  chosen page is hidden, the start page becomes the first visible main page.
+- The sidebar can collapse to its icons, with the toggle at its foot, and the overdue and
+  unread badges can be switched off.
+- A collapsed or reordered sidebar keeps working with a hidden page, so all three settings
+  can be used together.
+
+#### Interface
+
+- Comfortable or compact spacing.
+- Small, medium or large text, scaling the whole window rather than only the text.
+- Reduce motion, which removes transitions and animation across the interface.
+- Reduce transparency, which makes panels opaque instead of frosted glass.
+
+#### Task and timetable views
+
+- The timetable now opens in Day view by default, with an optional **Remember timetable view**
+  that keeps the last Day or Week choice.
+- Tasks open on Upcoming, sorted by Due date and grouped by Date, with an optional **Remember
+  task view** that keeps the last filter, sort and grouping.
+- Tasks gained **Sort** (Due date, Class, Name) and **Group by** (Date, Class) controls next to
+  the filters, and a task's detail can give that one assignment its own colour.
+
+#### Local names, icons and colours
+
+- Any class can be renamed, given an optional emoji or letter icon (up to eight characters)
+  and given its colour, all in one row on the Appearance page. The name and icon follow the
+  class into the timetable's day and week views, the overview, the task list and task detail,
+  the class overview and messages, and the colour is used for its lessons wherever it appears.
+- Any teacher can be renamed, and the local name is used in lessons, tasks, the class overview
+  and message sender lines, including notices.
+- Classes can be tagged with a colour, used for their timetable lessons and the class
+  overview. An individual assignment can have its own colour, which wins over the class
+  colour, and message senders can be tagged through a contact search.
+- Teachers in your subjects and the people who send you messages each have one row with a
+  rename field and a colour, in the same card on the Appearance page. A teacher who also sends
+  messages is only listed once, matched across the spellings Daymap uses ("K. Tanaka" on a
+  task and "Kit TANAKA" on a message are the same person, and a staff code such as
+  "Rosa ELLIS (ELLRO)" is ignored), and a rename saved under any spelling applies to all
+  of them. A renamed sender also uses that name in the message list, an open
+  message and notices.
+- Every colour picker offers the same eight fixed colours, a custom colour and no colour.
+- All of it is stored per Daymap account on this computer and none of it is sent to Daymap.
+
+#### Message previews
+
+- The message list can show the full preview text, the subject only, or compact rows, chosen
+  on the Appearance page.
+
+#### Who a message was sent to
+
+- The People dialog on a sent message shows a broadcast audience ("1753 people from School",
+  "Everyone in your class") in its own card at the top instead of silently omitting it, and
+  lists individual names even when the school only returns a `SentTo` string.
+- Names taken from that text are display-only, because Daymap needs a contact id to address a
+  new message, so those rows cannot be used as recipients.
+
+### Changed
+
+#### Messages
+
+- Role labels now prefer `PersonType` (1 Staff, 2 Student, 3 Parent) over `ContactType` (the
+  profile kind, such as Contact or Emergency), so staff and students are no longer labelled
+  "Contact" when Daymap sends both fields on one entry.
+- A thread's recipients are read from the thread object itself and from each message, under
+  `Recipients`, `People`, `Contacts`, `To`, `RecipientNames`, `MessageRecipients`,
+  `RecipientsDetailed` or `SentTo` keys and their camelCase forms, with recipient objects
+  nested under `Person`, `Contact` or `Recipient` also read. Plain name strings are split on
+  semicolons and newlines, keeping commas inside a surname-first name, and objects without a
+  contact id are kept under a stable negative id.
+- Mailbox sync seeds each thread's people from the message's `SentTo` text, then replaces
+  them with real contact records when the thread endpoint returns any, so the People dialog
+  works for schools whose thread payload carries no recipient arrays.
+- Name-only recipients inherit Student, Staff or Parent from the cached directory or from a
+  real participant with the same id or name, and stay "Recipient" when the cache doesn't know
+  them. Parent contacts remain filtered out everywhere.
+- Message sender lines in the list, in a message and in notices use the local teacher name and
+  colour tag, and messages the account sent use the local display name.
+
+#### Settings
+
+- Appearance options moved out of Settings to the Appearance page. Settings keeps the account
+  card, cache switches, update check, Touch ID, **Clear offline data** and **Clear keychain
+  and cache**.
+
+### Fixed
+
+- A sent message no longer shows an empty People list when the school's thread payload has no
+  recipient objects; it falls back to the people recorded by the last mailbox sync.
+- Preferences are applied before the window paints, so a saved text size, theme, density or
+  sidebar state no longer flashes the defaults on launch.
+- Reloading the same Daymap account no longer replaces local edits with the profile copy
+  loaded at sign-in.
+- **Reset local profile** appears and disappears from the profile as a whole, so a preference
+  added later is covered without a hand-written field list.
+- A saved gradient no longer shares its colour array with the shared defaults, so editing one
+  profile's gradient cannot change another profile's.
+
 ## [0.1.8] - 2026-11-12
 
 ### Added
@@ -184,7 +324,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.1.8...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.1.9...HEAD
+[0.1.9]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.9
 [0.1.8]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.8
 [0.1.7]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.7
 [0.1.6]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.6

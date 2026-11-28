@@ -444,6 +444,55 @@ pub fn thread_people(
         .unwrap_or_default()
 }
 
+/// Text-derived recipients (from a message's SentTo string) have no role of
+/// their own. Copy Student/Staff/Parent from the cached directory or from a
+/// real thread participant with the same id or name, so known people keep
+/// their role; leave the rest as Recipient rather than calling them Contact.
+pub fn enrich_roles(app: &AppHandle, user: &DaymapUser, people: &mut [MessagePerson]) {
+    if !prefs::contacts_enabled(app) {
+        return;
+    }
+    let cache = read(app, user);
+    let mut by_id: HashMap<i64, String> = HashMap::new();
+    let mut by_name: HashMap<String, String> = HashMap::new();
+    for person in cache
+        .people
+        .iter()
+        .chain(cache.thread_people.values().flatten())
+    {
+        if !matches!(person.type_label.as_str(), "Student" | "Staff" | "Parent") {
+            continue;
+        }
+        by_id
+            .entry(person.id)
+            .or_insert_with(|| person.type_label.clone());
+        by_name
+            .entry(role_name_key(&person.title))
+            .or_insert_with(|| person.type_label.clone());
+    }
+    for person in people.iter_mut() {
+        if matches!(person.type_label.as_str(), "Student" | "Staff" | "Parent") {
+            continue;
+        }
+        let role = by_id
+            .get(&person.id)
+            .or_else(|| by_name.get(&role_name_key(&person.title)))
+            .cloned();
+        person.type_label = role.unwrap_or_else(|| "Recipient".to_string());
+    }
+}
+
+fn role_name_key(name: &str) -> String {
+    let mut parts: Vec<String> = name
+        .to_lowercase()
+        .replace(',', " ")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    parts.sort();
+    parts.join(" ")
+}
+
 pub fn record_thread_people(
     app: &AppHandle,
     user: &DaymapUser,

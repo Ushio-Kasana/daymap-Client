@@ -7,7 +7,6 @@ import {
   attendanceLabel,
   attendanceStatusForLesson,
   attendanceTint,
-  classTint,
   extractLinks,
   formatDayNumber,
   formatShortDate,
@@ -21,7 +20,22 @@ import {
   weekOf,
 } from "../dates";
 import { Icon } from "../icons";
-import type { AssignmentFile, ClassTarget, Dashboard, DiaryItem } from "../types";
+import {
+  classIconFor,
+  classKey,
+  classNameFor,
+  classTintFor,
+  teacherDisplayName,
+  withClassColour,
+} from "../localProfile";
+import type {
+  AssignmentFile,
+  ClassTarget,
+  Dashboard,
+  DiaryItem,
+  LocalProfile,
+} from "../types";
+import { ColourSwatches } from "./ColourSwatches";
 
 type ViewMode = "day" | "week";
 
@@ -85,14 +99,19 @@ function fileIdFromHref(href: string): number | null {
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
-function LessonMeta({ lesson }: { lesson: DiaryItem }) {
+function LessonMeta({
+  lesson,
+  profile,
+}: {
+  lesson: DiaryItem;
+  profile: LocalProfile;
+}) {
   const { room } = lessonHeading(lesson);
+  const teacher = teacherDisplayName(profile, lesson.teacherName);
   return (
     <>
       {room && <span className="lesson-meta">Room: {room}</span>}
-      {lesson.teacherName?.trim() && (
-        <span className="lesson-meta">Teacher: {lesson.teacherName}</span>
-      )}
+      {teacher && <span className="lesson-meta">Teacher: {teacher}</span>}
       {lesson.substituteName?.trim() && (
         <span className="lesson-meta lesson-substitute">SUB: {lesson.substituteName}</span>
       )}
@@ -104,11 +123,28 @@ interface TimetableProps {
   dashboard: Dashboard;
   demo: boolean;
   onOpenClass?: (target: ClassTarget) => void;
+  profile: LocalProfile;
+  onProfileChange: (profile: LocalProfile) => void;
 }
 
-export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
+export function Timetable({
+  dashboard,
+  demo,
+  onOpenClass,
+  profile,
+  onProfileChange,
+}: TimetableProps) {
   const [day, setDay] = useState(() => startOfDay(new Date()));
-  const [view, setView] = useState<ViewMode>("day");
+  // Day view is the default; the saved view is used only when the user asked
+  // for the last one to be remembered in Appearance.
+  const [view, setView] = useState<ViewMode>(
+    profile.timetableSaveView ? profile.timetableView : "day",
+  );
+
+  useEffect(() => {
+    if (!profile.timetableSaveView || profile.timetableView === view) return;
+    onProfileChange({ ...profile, timetableView: view });
+  }, [view, profile.timetableSaveView]);
   // The dashboard only carries a short diary window, so each week the user
   // opens is fetched on demand and kept for the rest of this visit.
   const [loadedWeeks, setLoadedWeeks] = useState<Record<string, DiaryItem[]>>({});
@@ -121,6 +157,7 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
   const [download, setDownload] = useState<DownloadState | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [savedFile, setSavedFile] = useState<{ path: string; name: string } | null>(null);
+  const [colourEditorOpen, setColourEditorOpen] = useState(false);
 
   const selectedWeek = useMemo(() => weekOf(day), [day]);
   const selectedWeekKey = isoDate(selectedWeek[0]);
@@ -140,6 +177,20 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
     for (const lesson of loaded) byId.set(lesson.id, lesson);
     return [...byId.values()];
   }, [dashboard.diary, loadedWeeks, selectedWeekKey]);
+
+  // Only real class lessons get a colour; events and free periods keep theirs.
+  const lessonClasses = useMemo(() => {
+    const classes = new Map<string, string>();
+    for (const lesson of diary) {
+      if (lesson.type !== 2) continue;
+      const name = lesson.title.trim();
+      const key = classKey(name);
+      if (key && !classes.has(key)) classes.set(key, name);
+    }
+    return [...classes.entries()]
+      .map(([key, name]) => ({ key, name }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }, [diary]);
 
   useEffect(() => {
     if (!canFetchWeeks || fetchedWeeks.current.has(selectedWeekKey)) return;
@@ -419,6 +470,15 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
           >
             <Icon name="right" size={15} />
           </button>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setColourEditorOpen(true)}
+            aria-label="Edit lesson colours"
+            title="Edit lesson colours"
+          >
+            <Icon name="compose" size={15} />
+          </button>
           <div className="view-switch" role="group" aria-label="Timetable view">
             <button
               type="button"
@@ -523,6 +583,7 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
                         key={lesson.id}
                         lesson={lesson}
                         onOpenClass={onOpenClass}
+                        profile={profile}
                       />
                     ))}
                   </div>
@@ -548,6 +609,7 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
               files={lessonFiles[lesson.id] ?? []}
               download={download}
               onDownload={(file) => void downloadFile(file)}
+              profile={profile}
             />
           ))}
         </div>
@@ -604,6 +666,76 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
           </div>
         </div>
       )}
+
+      {colourEditorOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setColourEditorOpen(false);
+          }}
+        >
+          <div
+            className="modal-card colour-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="lesson-colours-title"
+          >
+            <div className="modal-head">
+              <div>
+                <h2 id="lesson-colours-title">Lesson colours</h2>
+                <p>Choose the colour each class uses in the timetable.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setColourEditorOpen(false)}
+                aria-label="Close lesson colours"
+              >
+                <Icon name="close" size={17} />
+              </button>
+            </div>
+            <div className="modal-body">
+              {lessonClasses.length === 0 ? (
+                <p className="empty-copy">No classes are visible in this week.</p>
+              ) : (
+                <div className="sender-colour-list">
+                  {lessonClasses.map((entry) => (
+                    <div className="sender-colour-row" key={entry.key}>
+                      <span className="sender-colour-name">
+                        <span
+                          className="sender-tag"
+                          style={{ background: classTintFor(profile, entry.name) }}
+                          aria-hidden="true"
+                        />
+                        {entry.name}
+                      </span>
+                      <ColourSwatches
+                        label={`Colour for ${entry.name}`}
+                        value={profile.classColours?.[entry.key] ?? ""}
+                        onPick={(colour) =>
+                          onProfileChange(
+                            withClassColour(profile, [entry.name], colour),
+                          )
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <span>Saved on this computer.</span>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setColourEditorOpen(false)}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -611,18 +743,28 @@ export function Timetable({ dashboard, demo, onOpenClass }: TimetableProps) {
 function WeekLesson({
   lesson,
   onOpenClass,
+  profile,
 }: {
   lesson: DiaryItem;
   onOpenClass?: (target: ClassTarget) => void;
+  profile: LocalProfile;
 }) {
   const { title } = lessonHeading(lesson);
+  const classLabel = classNameFor(profile, title);
+  const displayTitle = classLabel || title;
+  const icon = classIconFor(profile, title);
   const status = attendanceStatusForLesson(lesson);
   const attendance = attendanceLabel(status);
   const tint = attendanceTint(status);
   const canOpenClass = Boolean(onOpenClass) && lesson.type === 2;
 
   return (
-    <article className="week-lesson" style={{ borderLeftColor: classTint(lesson.title) }}>
+    <article
+      className="week-lesson"
+      style={{
+        borderLeftColor: classTintFor(profile, lesson.title),
+      }}
+    >
       <span className="week-lesson-time">
         {formatTime(parseDaymapDate(lesson.start))} – {formatTime(parseDaymapDate(lesson.finish))}
       </span>
@@ -630,15 +772,19 @@ function WeekLesson({
         <button
           type="button"
           className="lesson-title-button compact"
-          title={`Open ${title}`}
+          title={`Open ${displayTitle}`}
           onClick={() => onOpenClass?.({ eventId: lesson.id, className: title })}
         >
-          <strong className="week-lesson-title">{title}</strong>
+          {icon && <span className="class-icon">{icon}</span>}
+          <strong className="week-lesson-title">{displayTitle}</strong>
         </button>
       ) : (
-        <strong className="week-lesson-title">{title}</strong>
+        <strong className="week-lesson-title">
+          {icon && <span className="class-icon">{icon}</span>}
+          {displayTitle}
+        </strong>
       )}
-      <LessonMeta lesson={lesson} />
+      <LessonMeta lesson={lesson} profile={profile} />
       {attendance && (
         <span className="week-attendance" style={{ color: tint }}>
           {attendance.toUpperCase()}
@@ -655,6 +801,7 @@ function LessonRow({
   files,
   download,
   onDownload,
+  profile,
 }: {
   lesson: DiaryItem;
   schoolCode?: string | null;
@@ -662,8 +809,12 @@ function LessonRow({
   files: AssignmentFile[];
   download: DownloadState | null;
   onDownload: (file: AssignmentFile) => void;
+  profile: LocalProfile;
 }) {
   const { title } = lessonHeading(lesson);
+  const classLabel = classNameFor(profile, title);
+  const displayTitle = classLabel || title;
+  const icon = classIconFor(profile, title);
   const status = attendanceStatusForLesson(lesson);
   const attendance = attendanceLabel(status);
   const tint = attendanceTint(status);
@@ -682,21 +833,28 @@ function LessonRow({
         <strong>{formatTime(parseDaymapDate(lesson.start))}</strong>
         <span>{formatTime(parseDaymapDate(lesson.finish))}</span>
       </div>
-      <span className="lesson-row-stripe" style={{ background: classTint(lesson.title) }} />
+      <span
+        className="lesson-row-stripe"
+        style={{ background: classTintFor(profile, lesson.title) }}
+      />
       <div className="lesson-body">
         <div className="lesson-title-line">
           {canOpenClass ? (
             <button
               type="button"
               className="lesson-title-button"
-              title={`Open ${title}`}
+              title={`Open ${displayTitle}`}
               onClick={() => onOpenClass?.({ eventId: lesson.id, className: title })}
             >
-              <strong>{title}</strong>
+              {icon && <span className="class-icon">{icon}</span>}
+              <strong>{displayTitle}</strong>
               <Icon name="right" size={13} />
             </button>
           ) : (
-            <strong>{title}</strong>
+            <strong>
+              {icon && <span className="class-icon">{icon}</span>}
+              {displayTitle}
+            </strong>
           )}
           {attendance && (
             <span
@@ -707,7 +865,7 @@ function LessonRow({
             </span>
           )}
         </div>
-        <LessonMeta lesson={lesson} />
+        <LessonMeta lesson={lesson} profile={profile} />
         {lesson.calendar && !/^class lessons$/i.test(lesson.calendar.trim()) && (
           <span className="lesson-calendar">{lesson.calendar}</span>
         )}

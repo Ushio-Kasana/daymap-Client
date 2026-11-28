@@ -39,7 +39,8 @@ currently queued for the next one.
 
 ## Screenshots
 
-The app's built-in preview mode, which runs on invented sample data with no school account.
+Captured from the desktop app running its built-in preview, which uses invented sample data and
+no school account.
 
 | Overview | Tasks |
 | --- | --- |
@@ -49,9 +50,38 @@ The app's built-in preview mode, which runs on invented sample data with no scho
 | --- | --- |
 | ![Messages](docs/screenshots/03-messages.png) | ![Notices](docs/screenshots/04-notices.png) |
 
-| Timetable | Settings |
+| Timetable | Appearance |
 | --- | --- |
-| ![Timetable](docs/screenshots/05-timetable.png) | ![Settings](docs/screenshots/06-settings.png) |
+| ![Timetable](docs/screenshots/05-timetable.png) | ![Appearance](docs/screenshots/06-appearance.png) |
+
+| Settings |
+| --- |
+| ![Settings](docs/screenshots/07-settings.png) |
+
+### Colour themes
+
+Every preset in **Appearance**, shown on the Overview page. The Advanced editor paints its own
+gradient from two to five colours, and saved gradients appear as extra tiles.
+
+| System | Light |
+| --- | --- |
+| ![System](docs/screenshots/themes/01-system.jpg) | ![Light](docs/screenshots/themes/02-light.jpg) |
+
+| Dark | Blue |
+| --- | --- |
+| ![Dark](docs/screenshots/themes/03-dark.jpg) | ![Blue](docs/screenshots/themes/04-blue.jpg) |
+
+| Cyan | Pink |
+| --- | --- |
+| ![Cyan](docs/screenshots/themes/05-cyan.jpg) | ![Pink](docs/screenshots/themes/06-pink.jpg) |
+
+| Purple | Teal |
+| --- | --- |
+| ![Purple](docs/screenshots/themes/07-purple.jpg) | ![Teal](docs/screenshots/themes/08-teal.jpg) |
+
+| Green | Violet hour |
+| --- | --- |
+| ![Green](docs/screenshots/themes/09-green.jpg) | ![Violet hour](docs/screenshots/themes/10-violet-hour.jpg) |
 
 ## Features
 
@@ -60,20 +90,33 @@ Working today:
 - ✅ Sign-in with your school's own Daymap / EdPass account in an embedded webview.
 - ✅ Session kept in the operating system keychain, with tokens never exposed to the UI.
 - ✅ Overview with due-soon, overdue, unread and notice counts.
-- ✅ Tasks with search, filters, grouping and full task details.
-- ✅ Assignment resources with downloads, and work uploads through Daymap's own upload flow.
+- ✅ Tasks with search, filters, sort (due date, class or name), grouping (date or class) and
+  full task details, with the view optionally remembered between launches.
+- ✅ Assignment resources with downloads, work uploads through Daymap's own upload flow, and
+  released marks, grades and similarity results.
 - ✅ Day and Week timetable views with rooms, teachers and substitutes, and a week picker.
+  Day view is the default, and the last view can be remembered.
 - ✅ In-app update checks against GitHub releases, with download progress and the matching platform installer.
-- ✅ Messages with folders, search, compose, replies and file attachments.
-- ✅ Contact search across staff and students.
+- ✅ Messages with folders, search, compose, replies and file attachments, plus previews that
+  can show the full text, the subject only or compact rows.
+- ✅ Contact search across staff and students, and a sent message's People list that still
+  shows the recipients when Daymap only returns names.
 - ✅ School notices with a reading view.
+- ✅ An Appearance page with ten themes, a custom gradient editor with saved gradients, an
+  accent colour, built-in backgrounds and local wallpapers, comfortable or compact spacing,
+  three text sizes, colour themes for classes and messages, and reduce-motion and
+  reduce-transparency options.
+- ✅ Local class and teacher names, class icons and colour tags. They apply across the
+  timetable, overview, tasks, class overview and messages, and are stored only on this
+  computer, per Daymap account.
+- ✅ A sidebar you can reorder or trim, any page as the one that opens on launch, an icon-only
+  mode, and optional overdue and unread badges.
 - ✅ A token-free offline cache, so the last dashboard still opens without a connection.
 - ✅ A sample-data preview mode for looking around without an account.
 - ✅ One codebase that builds for macOS, Windows and Linux.
 
 Planned for later sessions:
 
-- ☐ Colour themes and appearance customisation.
 - ☐ Native desktop notifications for new tasks, messages and notices.
 - ☐ Contact export (CSV).
 - ☐ Optional menu-bar / tray behaviour.
@@ -192,7 +235,11 @@ against each school's identity provider.
 ```text
 src/                 React UI
   App.tsx            session lifecycle and auth events
-  components/        login, shell, overview, tasks, messages, notices, timetable, settings
+  components/        login, shell, overview, tasks, messages, notices, timetable, appearance
+  appearance.ts      theme presets, custom gradients and background definitions
+  localProfile.ts    per-account names, icons, colours and interface preferences
+  profilePhoto.ts    local avatar and wallpaper resizing
+  messageRecipients.ts  recipients parsed from Daymap's sent-to text
   dates.ts           Daymap date parsing and display helpers
   demo.ts            sample dashboard
   updater.ts         GitHub release checks, download progress and installer hand-off
@@ -222,13 +269,18 @@ Verified locally on macOS:
 - `npx tauri build --debug` produced a macOS app bundle and DMG on the local machine.
 - Styled macOS DMG build with a 560×320 Finder window, 128 px icons, arrow background and
   app/Applications positions applied under `CI=true`.
-- Browser sample mode: overview, tasks, messages, notices, timetable and settings rendered
-  without console errors or horizontal overflow; compose and message-detail states were checked.
+- Browser sample mode: overview, tasks, messages, notices, timetable, appearance and settings
+  rendered without console errors or horizontal overflow, and all ten themes plus the custom
+  gradient editor were checked; compose and message-detail states were also checked.
+- The README screenshots were captured from the packaged macOS app in its sample-data preview,
+  covering every page and every preset theme.
 - Update checks against the live GitHub release, an up-to-date state, and a mocked newer release
   with the matching platform download label and installer URL.
 - Native macOS update download/progress, digest-complete hand-off, DMG mount and quit, using a
   local test build that reported an older version so v0.1.2 appeared as an update.
 - Real sign-in: dashboard, tasks, timetable, notices and messages load against a live account.
+- Appearance on a live account, including the teacher and message-sender lists in **Message
+  names and colours**, and the message People dialog with recipients Daymap returns by name.
 
 Not verified here:
 
@@ -239,9 +291,9 @@ Not verified here:
 - Windows and Linux compilation and installers. Build those through the included workflow or on
   native machines.
 - Linux Secret Service availability at runtime.
-- An end-to-end upgrade from 0.1.2 to 0.1.3 after publication. The native download, progress,
-  DMG mount and quit flow was exercised with a local test build against v0.1.2, but has not yet
-  been run against the published 0.1.3 release.
+- An end-to-end upgrade through the in-app updater on the current release series. The native
+  download, progress, DMG mount and quit flow was exercised with a local test build against
+  v0.1.2; later upgrades have not been re-run here.
 
 ### Privacy gate
 

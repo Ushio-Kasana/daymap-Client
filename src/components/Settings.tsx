@@ -1,11 +1,76 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, invoke, isTauri } from "../api";
-import { displayName, initials, schoolLabel } from "../dates";
-import { Icon } from "../icons";
-import type { AssessmentTask, CacheSettings, DaymapUser, OverdueSettings } from "../types";
+import { displayName, schoolLabel } from "../dates";
+import { Icon, type IconName } from "../icons";
+import {
+  MAIN_SECTIONS,
+  classKey,
+  emptyLocalProfile,
+  isDefaultLocalProfile,
+  localDisplayName,
+  localInitials,
+  localNameFor,
+  samePersonName,
+  senderColour,
+  senderDisplayName,
+  senderKey,
+  withClassColour,
+  withClassIcon,
+  withClassLabel,
+  withSenderColour,
+  withTeacherName,
+} from "../localProfile";
+import type {
+  AssessmentTask,
+  CacheSettings,
+  DaymapMessage,
+  DaymapUser,
+  DiaryItem,
+  LocalProfile,
+  MainSection,
+  MessagePerson,
+  OverdueSettings,
+  Section,
+} from "../types";
+import {
+  BACKGROUND_OPTIONS,
+  BASIC_THEME_PREVIEWS,
+  CUSTOM_THEME_DEFAULTS,
+  CUSTOM_THEME_ID,
+  CUSTOM_THEME_MAX_COLOURS,
+  CUSTOM_THEME_MIN_COLOURS,
+  THEME_OPTIONS,
+  activeGradient,
+  customThemeBase,
+  customThemeGradient,
+  gradientPresetId,
+  gradientThemeId,
+  isGradientTheme,
+  themeName,
+  type CustomTheme,
+} from "../appearance";
+import { readBackgroundImage, readProfilePhoto } from "../profilePhoto";
 import { installHint, type UpdaterController } from "../updater";
+import { ColourSwatches } from "./ColourSwatches";
+
+const SECTION_META: Record<MainSection, { label: string; icon: IconName }> = {
+  overview: { label: "Overview", icon: "overview" },
+  tasks: { label: "Tasks", icon: "tasks" },
+  messages: { label: "Messages", icon: "messages" },
+  notices: { label: "Notices", icon: "notices" },
+  timetable: { label: "Timetable", icon: "timetable" },
+};
+
+const START_PAGES: Array<{ id: Section; label: string }> = [
+  ...MAIN_SECTIONS.map((id) => ({ id, label: SECTION_META[id].label })),
+  { id: "appearance", label: "Appearance" },
+  { id: "settings", label: "Settings" },
+];
 
 interface SettingsProps {
+  /// Settings shows the account and app controls; appearance holds the local
+  /// profile, colours, themes and backgrounds.
+  mode?: "settings" | "appearance";
   user: DaymapUser;
   demo: boolean;
   refreshMinutes: number;
@@ -17,9 +82,14 @@ interface SettingsProps {
   overdueSettings: OverdueSettings;
   onOverdueSettingsChange: (settings: OverdueSettings) => void;
   overdueSettingsError: string | null;
+  localProfile: LocalProfile;
+  onLocalProfileChange: (profile: LocalProfile) => void;
+  messages: DaymapMessage[];
+  diary: DiaryItem[];
 }
 
 export function Settings({
+  mode = "settings",
   user,
   demo,
   refreshMinutes,
@@ -31,6 +101,10 @@ export function Settings({
   overdueSettings,
   onOverdueSettingsChange,
   overdueSettingsError,
+  localProfile,
+  onLocalProfileChange,
+  messages,
+  diary,
 }: SettingsProps) {
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
@@ -50,6 +124,124 @@ export function Settings({
   const [cacheSettingsBusy, setCacheSettingsBusy] = useState(false);
   const [cacheSettingsError, setCacheSettingsError] = useState<string | null>(null);
   const [classInput, setClassInput] = useState("");
+  const [nameDraft, setNameDraft] = useState(localProfile.displayName);
+  const photoInput = useRef<HTMLInputElement>(null);
+  const backgroundInput = useRef<HTMLInputElement>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [backgroundError, setBackgroundError] = useState<string | null>(null);
+  const appearance = mode === "appearance";
+  const backgroundActive = Boolean(
+    localProfile.background || localProfile.backgroundImage,
+  );
+  const basicThemes = THEME_OPTIONS.filter((option) => !option.colour);
+  const colourThemes = THEME_OPTIONS.filter((option) => option.colour);
+  const gradientTheme = isGradientTheme(localProfile.theme);
+  const activePresetId = gradientPresetId(localProfile.theme);
+  // The editor always works on the gradient the current theme paints, so a
+  // saved gradient is edited in place and "Advanced" edits the working copy.
+  const customTheme = activeGradient(
+    localProfile.theme,
+    localProfile.customTheme,
+    localProfile.gradientPresets,
+  );
+  const [presetName, setPresetName] = useState("");
+  const updateGradient = (next: CustomTheme) => {
+    if (activePresetId) {
+      onLocalProfileChange({
+        ...localProfile,
+        gradientPresets: localProfile.gradientPresets.map((preset) =>
+          preset.id === activePresetId ? { ...preset, theme: next } : preset,
+        ),
+      });
+      return;
+    }
+    onLocalProfileChange({
+      ...localProfile,
+      theme: CUSTOM_THEME_ID,
+      customTheme: next,
+    });
+  };
+  const setCustomTheme = (patch: Partial<CustomTheme>) =>
+    updateGradient({ ...customTheme, ...patch });
+  const setCustomStop = (
+    index: number,
+    patch: Partial<CustomTheme["colours"][number]>,
+  ) =>
+    setCustomTheme({
+      colours: customTheme.colours.map((stop, position) =>
+        position === index ? { ...stop, ...patch } : stop,
+      ),
+    });
+  const saveGradientPreset = () => {
+    const name =
+      presetName.trim() || `Gradient ${localProfile.gradientPresets.length + 1}`;
+    const id = `g${Date.now().toString(36)}`;
+    onLocalProfileChange({
+      ...localProfile,
+      gradientPresets: [
+        ...localProfile.gradientPresets,
+        { id, name, theme: customTheme },
+      ],
+      theme: gradientThemeId(id),
+    });
+    setPresetName("");
+  };
+  const deleteGradientPreset = (id: string) => {
+    onLocalProfileChange({
+      ...localProfile,
+      gradientPresets: localProfile.gradientPresets.filter(
+        (preset) => preset.id !== id,
+      ),
+      theme:
+        localProfile.theme === gradientThemeId(id)
+          ? CUSTOM_THEME_ID
+          : localProfile.theme,
+    });
+  };
+  const moveSection = (id: MainSection, direction: -1 | 1) => {
+    const order = [...localProfile.sectionOrder];
+    const index = order.indexOf(id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= order.length) return;
+    [order[index], order[target]] = [order[target], order[index]];
+    onLocalProfileChange({ ...localProfile, sectionOrder: order });
+  };
+  const toggleSection = (id: MainSection) => {
+    const hiddenSections = localProfile.hiddenSections.includes(id)
+      ? localProfile.hiddenSections.filter((section) => section !== id)
+      : [...localProfile.hiddenSections, id];
+    const preferred = localProfile.defaultSection;
+    const preferredHidden =
+      preferred !== "appearance" &&
+      preferred !== "settings" &&
+      hiddenSections.includes(preferred);
+    onLocalProfileChange({
+      ...localProfile,
+      hiddenSections,
+      defaultSection: preferredHidden
+        ? localProfile.sectionOrder.find(
+            (section) => !hiddenSections.includes(section),
+          ) ?? "overview"
+        : preferred,
+    });
+  };
+  // A background needs plain panels underneath, so choosing one falls back to
+  // System when a colour or advanced theme was selected.
+  const applyBackground = (background: string, image = "") => {
+    const next: LocalProfile = {
+      ...localProfile,
+      background,
+      backgroundImage: image,
+    };
+    if ((background || image) && !["", "light", "dark"].includes(next.theme)) {
+      next.theme = "";
+    }
+    onLocalProfileChange(next);
+  };
+  const [contactQuery, setContactQuery] = useState("");
+  const [contactResults, setContactResults] = useState<MessagePerson[]>([]);
+  const [contactSearching, setContactSearching] = useState(false);
+  const [contactError, setContactError] = useState<string | null>(null);
   const available = updater.available;
   const active = updater.downloading || updater.opening;
   const percent = updater.progress?.percent ?? null;
@@ -75,6 +267,155 @@ export function Settings({
     }
     return [...options].sort((left, right) => left.localeCompare(right));
   }, [tasks]);
+  const senderOptions = useMemo(() => {
+    const seen = new Map<string, { name: string; original: string }>();
+    for (const message of messages) {
+      const name = (message.senderName ?? "").trim();
+      const key = senderKey(name);
+      // The label follows the local profile, but the key stays the Daymap
+      // name so a rename and a colour still match messages from the same
+      // person.
+      if (key && !seen.has(key)) {
+        seen.set(key, { name: senderDisplayName(user, localProfile, name), original: name });
+      }
+    }
+    return [...seen.entries()]
+      .map(([key, value]) => ({ key, name: value.name, original: value.original }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }, [messages, user, localProfile]);
+  const canSearchContacts = isTauri() && !demo;
+  const teacherOptions = useMemo(() => {
+    const teachers = new Map<
+      string,
+      { key: string; name: string; classes: Set<string> }
+    >();
+    for (const task of tasks) {
+      const name = task.teacherName?.trim();
+      const key = senderKey(name);
+      if (!key) continue;
+      const label = task.className?.trim() || task.classCode?.trim();
+      const existing = teachers.get(key);
+      if (existing) {
+        if (label) existing.classes.add(label);
+      } else {
+        teachers.set(key, {
+          key,
+          name: name ?? "",
+          classes: new Set(label ? [label] : []),
+        });
+      }
+    }
+    return [...teachers.values()]
+      .map((teacher) => ({
+        key: teacher.key,
+        name: teacher.name,
+        meta: [...teacher.classes].slice(0, 3).join(" · ")
+          ? `${[...teacher.classes].slice(0, 3).join(" · ")} teacher`
+          : "Teacher",
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name));
+  }, [tasks]);
+  // A teacher who also sends messages is listed with their subject, so the
+  // sender list below it does not repeat them. Daymap spells a name differently
+  // per screen ("K. Tanaka" on a task, "Kit TANAKA" on a message), so the names
+  // are compared by surname and first initial rather than by exact text.
+  const messageSenderOptions = useMemo(() => {
+    return senderOptions.filter(
+      (sender) =>
+        !teacherOptions.some((teacher) =>
+          samePersonName(sender.original, teacher.name),
+        ),
+    );
+  }, [senderOptions, teacherOptions]);
+  useEffect(() => {
+    const term = contactQuery.trim();
+    setContactResults([]);
+    setContactError(null);
+    if (!canSearchContacts || term.length < 3) {
+      setContactSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setContactSearching(true);
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const found = await invoke<MessagePerson[]>("search_contacts", {
+            term,
+          });
+          if (!cancelled) setContactResults(found);
+        } catch (cause) {
+          if (!cancelled) setContactError(errorText(cause));
+        } finally {
+          if (!cancelled) setContactSearching(false);
+        }
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [canSearchContacts, contactQuery]);
+  const classColourOptions = useMemo(() => {
+    const classes = new Map<string, { key: string; name: string; labels: string[] }>();
+    const add = (name?: string | null, code?: string | null) => {
+      const labels = [name, code]
+        .map((value) => value?.trim() ?? "")
+        .filter(
+          (label, index, all) =>
+            label.length > 0 &&
+            all.findIndex((item) => classKey(item) === classKey(label)) === index,
+        );
+      const key = classKey(labels[0]);
+      if (!key) return;
+      const existing = classes.get(key);
+      if (existing) {
+        for (const label of labels) {
+          if (!existing.labels.some((item) => classKey(item) === classKey(label))) {
+            existing.labels.push(label);
+          }
+        }
+        return;
+      }
+      classes.set(key, { key, name: labels[0], labels });
+    };
+    for (const task of tasks) add(task.className, task.classCode);
+    for (const lesson of diary) {
+      // `calendar` is a placeholder like "Class Lessons" for most lessons, so
+      // only the class name in the title identifies a class here.
+      if (lesson.type === 2) add(lesson.title);
+    }
+    return [...classes.values()].sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+  }, [tasks, diary]);
+  const classColourOf = (labels: string[]) =>
+    labels
+      .map((label) => localProfile.classColours?.[classKey(label)])
+      .find(Boolean) ?? "";
+  const accountName = localDisplayName(user, localProfile);
+  const nameDirty = nameDraft.trim() !== localProfile.displayName.trim();
+  const taggedSenders = Object.keys(localProfile.senderColours).length;
+  const taggedClasses = classColourOptions.filter((entry) =>
+    classColourOf(entry.labels),
+  ).length;
+  const taggedAssignments = Object.keys(localProfile.taskColours ?? {}).length;
+  const hasLocalProfile = !isDefaultLocalProfile(localProfile);
+
+  const saveDisplayName = () => {
+    onLocalProfileChange({
+      ...localProfile,
+      displayName: nameDraft.trim().slice(0, 60),
+    });
+  };
+
+  const setSenderColour = (name: string, colour: string) => {
+    onLocalProfileChange(withSenderColour(localProfile, name, colour));
+  };
+
+  useEffect(() => {
+    setNameDraft(localProfile.displayName);
+  }, [localProfile.displayName]);
 
   const addMutedClass = () => {
     const value = classInput.trim();
@@ -160,6 +501,32 @@ export function Settings({
     }
   };
 
+  const chooseBackground = async (file?: File) => {
+    if (!file) return;
+    setBackgroundError(null);
+    try {
+      const picture = await readBackgroundImage(file);
+      applyBackground(localProfile.background, picture);
+    } catch (cause) {
+      setBackgroundError(
+        cause instanceof Error ? cause.message : "That picture couldn't be read.",
+      );
+    }
+  };
+
+  const choosePhoto = async (file?: File) => {
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      const picture = await readProfilePhoto(file);
+      onLocalProfileChange({ ...localProfile, avatarImage: picture });
+    } catch (cause) {
+      setPhotoError(
+        cause instanceof Error ? cause.message : "That picture couldn't be read.",
+      );
+    }
+  };
+
   const clearCache = async () => {
     setClearingCache(true);
     setCacheError(null);
@@ -192,12 +559,27 @@ export function Settings({
   };
 
   return (
-    <div className="settings-page">
+    <div
+      className={`settings-page ${appearance ? "appearance-mode" : "settings-mode"}`}
+    >
       <section className="settings-card profile-card">
         <div className="settings-profile-row">
-          <div className="avatar settings-avatar">{initials(user)}</div>
+          <div
+            className="avatar settings-avatar"
+            style={
+              localProfile.avatarColour
+                ? { background: localProfile.avatarColour }
+                : undefined
+            }
+          >
+            {localProfile.avatarImage ? (
+              <img className="avatar-photo" src={localProfile.avatarImage} alt="" />
+            ) : (
+              localInitials(user, localProfile)
+            )}
+          </div>
           <div className="settings-profile-copy">
-            <h2>{displayName(user)}</h2>
+            <h2>{accountName}</h2>
             <span>{user.username || "Signed in with Daymap"}</span>
           </div>
           {demo ? (
@@ -226,6 +608,1305 @@ export function Settings({
             <span>Role</span>
             <strong>Student</strong>
           </div>
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Theme</span>
+          <span>
+            {(localProfile.gradientPresets.find(
+              (preset) => gradientThemeId(preset.id) === localProfile.theme,
+            )?.name ?? themeName(localProfile.theme)).toUpperCase()}
+          </span>
+        </div>
+        <p className="settings-copy">
+          A theme sets the app&apos;s colours: panels, text, borders and buttons. System follows
+          your Mac; Light and Dark override it. Colour themes paint a soft gradient across
+          the window with frosted panels on top.
+        </p>
+        <div className="theme-grid" role="group" aria-label="Theme">
+          {basicThemes.map((option) => (
+            <button
+              key={option.id || "system"}
+              type="button"
+              className={`theme-tile ${localProfile.theme === option.id ? "active" : ""}`}
+              onClick={() =>
+                onLocalProfileChange({ ...localProfile, theme: option.id })
+              }
+              aria-pressed={localProfile.theme === option.id}
+            >
+              <span
+                className="theme-preview"
+                style={{ background: BASIC_THEME_PREVIEWS[option.id] }}
+                aria-hidden="true"
+              />
+              <span className="theme-tile-name">{option.name}</span>
+              <span className="theme-swatches" aria-hidden="true">
+                {option.swatches.map((colour) => (
+                  <i key={colour} style={{ background: colour }} />
+                ))}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="theme-group-label">
+          <span>Colour themes</span>
+          {backgroundActive && <span>NOT AVAILABLE WITH A BACKGROUND</span>}
+        </div>
+        {backgroundActive ? (
+          <p className="settings-copy theme-locked-copy">
+            A background needs plain panels underneath, so only System, Light and Dark are
+            available while one is on. Remove the background to use a colour theme.
+          </p>
+        ) : (
+          <div className="theme-grid" role="group" aria-label="Colour themes">
+            {colourThemes.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className={`theme-tile ${localProfile.theme === option.id ? "active" : ""}`}
+                onClick={() =>
+                  onLocalProfileChange({ ...localProfile, theme: option.id })
+                }
+                aria-pressed={localProfile.theme === option.id}
+              >
+                <span
+                  className="theme-preview"
+                  style={{
+                    backgroundImage: option.gradient,
+                    backgroundColor: option.base,
+                  }}
+                  aria-hidden="true"
+                />
+                <span className="theme-tile-name">{option.name}</span>
+                <span className="theme-swatches" aria-hidden="true">
+                  {option.swatches.map((colour) => (
+                    <i key={colour} style={{ background: colour }} />
+                  ))}
+                </span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`theme-tile ${gradientTheme ? "active" : ""}`}
+              onClick={() =>
+                onLocalProfileChange({
+                  ...localProfile,
+                  theme: CUSTOM_THEME_ID,
+                  customTheme,
+                })
+              }
+              aria-pressed={gradientTheme}
+            >
+              <span
+                className="theme-preview blurred"
+                style={{
+                  backgroundImage: customThemeGradient(customTheme),
+                  backgroundColor: customThemeBase(customTheme),
+                }}
+                aria-hidden="true"
+              />
+              <span className="theme-tile-name">Advanced</span>
+              <span className="theme-swatches" aria-hidden="true">
+                {customTheme.colours.slice(0, 3).map((stop, index) => (
+                  <i key={index} style={{ background: stop.colour }} />
+                ))}
+              </span>
+            </button>
+            {localProfile.gradientPresets.map((preset) => {
+              const id = gradientThemeId(preset.id);
+              const active = localProfile.theme === id;
+              return (
+                <div
+                  className={`theme-tile saved ${active ? "active" : ""}`}
+                  key={preset.id}
+                >
+                  <button
+                    type="button"
+                    className="theme-tile-main"
+                    onClick={() =>
+                      onLocalProfileChange({ ...localProfile, theme: id })
+                    }
+                    aria-pressed={active}
+                  >
+                    <span
+                      className="theme-preview"
+                      style={{
+                        backgroundImage: customThemeGradient(preset.theme),
+                        backgroundColor: customThemeBase(preset.theme),
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="theme-tile-name">{preset.name}</span>
+                    <span className="theme-swatches" aria-hidden="true">
+                      {preset.theme.colours.slice(0, 3).map((stop, index) => (
+                        <i key={index} style={{ background: stop.colour }} />
+                      ))}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="theme-tile-remove"
+                    onClick={() => deleteGradientPreset(preset.id)}
+                    aria-label={`Delete ${preset.name}`}
+                    title={`Delete ${preset.name}`}
+                  >
+                    <Icon name="close" size={10} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        <div className="settings-row">
+          <div>
+            <strong>Accent colour</strong>
+            <span>
+              Buttons, links and highlights. Leave it unset to use the theme&apos;s own accent.
+            </span>
+          </div>
+          <ColourSwatches
+            label="Accent colour"
+            value={localProfile.accent}
+            onPick={(colour) =>
+              onLocalProfileChange({ ...localProfile, accent: colour })
+            }
+          />
+        </div>
+      </section>
+
+      {gradientTheme && !backgroundActive && (
+        <section className="settings-card appearance-only">
+          <div className="settings-card-title">
+            <span>
+              {activePresetId
+                ? localProfile.gradientPresets.find(
+                    (preset) => preset.id === activePresetId,
+                  )?.name ?? "Advanced gradient"
+                : "Advanced gradient"}
+            </span>
+            <span>
+              {customTheme.colours.length}{" "}
+              {customTheme.colours.length === 1 ? "COLOUR" : "COLOURS"}
+            </span>
+          </div>
+          <p className="settings-copy">
+            Build a gradient from up to five colours. Each colour has a place on screen, the
+            rotation lays them out in a new direction, and blur softens the joins so they
+            blend.
+          </p>
+          <div className="gradient-preview">
+            <span
+              aria-hidden="true"
+              style={{
+                backgroundImage: customThemeGradient(customTheme),
+                backgroundColor: customThemeBase(customTheme),
+                filter: customTheme.blur
+                  ? `blur(${customTheme.blur}px)`
+                  : undefined,
+              }}
+            />
+          </div>
+
+          <div className="gradient-stops">
+            {customTheme.colours.map((stop, index) => (
+              <div className="gradient-stop" key={index}>
+                <input
+                  type="color"
+                  className="gradient-colour"
+                  value={stop.colour}
+                  aria-label={`Gradient colour ${index + 1}`}
+                  onChange={(event) =>
+                    setCustomStop(index, { colour: event.target.value })
+                  }
+                />
+                <input
+                  type="range"
+                  className="gradient-range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={stop.position}
+                  aria-label={`Colour ${index + 1} position`}
+                  onChange={(event) =>
+                    setCustomStop(index, { position: Number(event.target.value) })
+                  }
+                />
+                <span className="gradient-value">{stop.position}%</span>
+                <button
+                  type="button"
+                  className="gradient-remove"
+                  aria-label={`Remove colour ${index + 1}`}
+                  disabled={customTheme.colours.length <= CUSTOM_THEME_MIN_COLOURS}
+                  onClick={() =>
+                    setCustomTheme({
+                      colours: customTheme.colours.filter(
+                        (_, position) => position !== index,
+                      ),
+                    })
+                  }
+                >
+                  <Icon name="close" size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="preset-save-row">
+            <input
+              className="local-name-input preset-name-input"
+              value={presetName}
+              maxLength={40}
+              placeholder={`Gradient ${localProfile.gradientPresets.length + 1}`}
+              aria-label="Saved gradient name"
+              onChange={(event) => setPresetName(event.target.value)}
+            />
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={saveGradientPreset}
+            >
+              Save as tile
+            </button>
+            {activePresetId && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => deleteGradientPreset(activePresetId)}
+              >
+                Delete tile
+              </button>
+            )}
+          </div>
+          <div className="gradient-add-row">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={customTheme.colours.length >= CUSTOM_THEME_MAX_COLOURS}
+              onClick={() =>
+                setCustomTheme({
+                  colours: [
+                    ...customTheme.colours,
+                    {
+                      colour:
+                        customTheme.colours[customTheme.colours.length - 1]
+                          ?.colour ?? "#8b7cf6",
+                      position: 100,
+                    },
+                  ],
+                })
+              }
+            >
+              Add colour
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => setCustomTheme(CUSTOM_THEME_DEFAULTS)}
+            >
+              Reset gradient
+            </button>
+          </div>
+
+          <div className="settings-row gradient-control">
+            <div>
+              <strong>Rotation</strong>
+              <span>The direction the colours are laid out along.</span>
+            </div>
+            <div className="gradient-slider">
+              <input
+                type="range"
+                className="gradient-range"
+                min={0}
+                max={360}
+                step={5}
+                value={customTheme.angle}
+                aria-label="Gradient rotation"
+                onChange={(event) =>
+                  setCustomTheme({ angle: Number(event.target.value) })
+                }
+              />
+              <span className="gradient-value">{customTheme.angle}°</span>
+            </div>
+          </div>
+          <div className="settings-row gradient-control">
+            <div>
+              <strong>Blur</strong>
+              <span>Softens the colours so they blend into each other.</span>
+            </div>
+            <div className="gradient-slider">
+              <input
+                type="range"
+                className="gradient-range"
+                min={0}
+                max={50}
+                step={1}
+                value={customTheme.blur}
+                aria-label="Gradient blur"
+                onChange={(event) =>
+                  setCustomTheme({ blur: Number(event.target.value) })
+                }
+              />
+              <span className="gradient-value">{customTheme.blur}px</span>
+            </div>
+          </div>
+          <div className="settings-note">
+            <Icon name="info" size={13} />
+            <span>
+              Gradients stay on this computer. Text and panel contrast switch automatically
+              between light and dark depending on the colours you pick.
+            </span>
+          </div>
+        </section>
+      )}
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Background</span>
+          {(localProfile.background || localProfile.backgroundImage) && (
+            <span>CUSTOM</span>
+          )}
+        </div>
+        <p className="settings-copy">
+          A background is a gradient or picture behind the app; it does not change the
+          theme&apos;s panel or text colours. It continues behind every view — Overview,
+          Tasks, Messages, Notices, Timetable and Appearance — and by default it shows in the
+          main area only.
+        </p>
+        <div className="background-grid" role="group" aria-label="Background">
+          <button
+            type="button"
+            className={`background-tile ${!localProfile.background && !localProfile.backgroundImage ? "active" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                background: "",
+                backgroundImage: "",
+                backgroundFull: false,
+              })
+            }
+            aria-pressed={!localProfile.background && !localProfile.backgroundImage}
+          >
+            <span className="background-preview none" aria-hidden="true" />
+            <span>None</span>
+          </button>
+          {BACKGROUND_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              className={`background-tile ${localProfile.background === option.id && !localProfile.backgroundImage ? "active" : ""}`}
+              onClick={() => applyBackground(option.id)}
+              aria-pressed={
+                localProfile.background === option.id && !localProfile.backgroundImage
+              }
+            >
+              <span
+                className="background-preview"
+                style={{ background: option.preview }}
+                aria-hidden="true"
+              />
+              <span>{option.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Your own picture</strong>
+            <span>
+              A wallpaper from this device. It is resized, kept on this computer and never
+              uploaded.
+            </span>
+          </div>
+          <div className="profile-photo-controls">
+            <input
+              ref={backgroundInput}
+              type="file"
+              accept="image/*"
+              className="profile-photo-input"
+              onChange={(event) => {
+                void chooseBackground(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+              aria-label="Choose background picture"
+            />
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => backgroundInput.current?.click()}
+            >
+              {localProfile.backgroundImage ? "Change picture" : "Choose picture"}
+            </button>
+            {localProfile.backgroundImage && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setBackgroundError(null);
+                  onLocalProfileChange({ ...localProfile, backgroundImage: "" });
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+        {localProfile.backgroundImage && (
+          <div
+            className="background-current"
+            style={{ backgroundImage: `url("${localProfile.backgroundImage}")` }}
+            role="img"
+            aria-label="Current background picture"
+          />
+        )}
+        {localProfile.backgroundImage && (
+          <>
+            <div className="settings-row gradient-control">
+              <div>
+                <strong>Dim</strong>
+                <span>How much the theme&apos;s surface colour veils the picture.</span>
+              </div>
+              <div className="gradient-slider">
+                <input
+                  type="range"
+                  className="gradient-range"
+                  min={0}
+                  max={90}
+                  step={5}
+                  value={localProfile.backgroundDim}
+                  aria-label="Background dim"
+                  onChange={(event) =>
+                    onLocalProfileChange({
+                      ...localProfile,
+                      backgroundDim: Number(event.target.value),
+                    })
+                  }
+                />
+                <span className="gradient-value">{localProfile.backgroundDim}%</span>
+              </div>
+            </div>
+            <div className="settings-row gradient-control">
+              <div>
+                <strong>Blur</strong>
+                <span>Softens the picture so panels and text stay readable.</span>
+              </div>
+              <div className="gradient-slider">
+                <input
+                  type="range"
+                  className="gradient-range"
+                  min={0}
+                  max={40}
+                  step={1}
+                  value={localProfile.backgroundBlur}
+                  aria-label="Background blur"
+                  onChange={(event) =>
+                    onLocalProfileChange({
+                      ...localProfile,
+                      backgroundBlur: Number(event.target.value),
+                    })
+                  }
+                />
+                <span className="gradient-value">{localProfile.backgroundBlur}px</span>
+              </div>
+            </div>
+            <div className="settings-row">
+              <div>
+                <strong>Fit</strong>
+                <span>Fill the window, or show the whole picture with edges.</span>
+              </div>
+              <select
+                className="settings-select"
+                value={localProfile.backgroundFit}
+                aria-label="Background fit"
+                onChange={(event) =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    backgroundFit: event.target.value as LocalProfile["backgroundFit"],
+                  })
+                }
+              >
+                <option value="cover">Fill the window</option>
+                <option value="contain">Show the whole picture</option>
+              </select>
+            </div>
+          </>
+        )}
+        {backgroundError && (
+          <p className="settings-update-error" role="alert">
+            {backgroundError}
+          </p>
+        )}
+        {(localProfile.background || localProfile.backgroundImage) && (
+          <div className="settings-row">
+            <div>
+              <strong>Full-window background</strong>
+              <span>
+                On, the background continues behind the sidebar and top bar. Off, it stays
+                in the main area. This is off by default.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={localProfile.backgroundFull}
+              aria-label="Full-window background"
+              className={`settings-switch ${localProfile.backgroundFull ? "on" : ""}`}
+              onClick={() =>
+                onLocalProfileChange({
+                  ...localProfile,
+                  backgroundFull: !localProfile.backgroundFull,
+                })
+              }
+            >
+              <span />
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Interface</span>
+        </div>
+        <p className="settings-copy">
+          Spacing and text size apply across the whole app. Reduced motion removes transitions,
+          and reduced transparency makes panels solid instead of frosted.
+        </p>
+        <div className="settings-row">
+          <div>
+            <strong>Density</strong>
+            <span>Compact fits more rows on screen.</span>
+          </div>
+          <select
+            className="settings-select"
+            value={localProfile.density}
+            aria-label="Interface density"
+            onChange={(event) =>
+              onLocalProfileChange({
+                ...localProfile,
+                density: event.target.value as LocalProfile["density"],
+              })
+            }
+          >
+            <option value="comfortable">Comfortable</option>
+            <option value="compact">Compact</option>
+          </select>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Text size</strong>
+            <span>Scales the interface without moving anything out of place.</span>
+          </div>
+          <select
+            className="settings-select"
+            value={localProfile.textSize}
+            aria-label="Text size"
+            onChange={(event) =>
+              onLocalProfileChange({
+                ...localProfile,
+                textSize: event.target.value as LocalProfile["textSize"],
+              })
+            }
+          >
+            <option value="small">Small</option>
+            <option value="medium">Medium</option>
+            <option value="large">Large</option>
+          </select>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Reduce motion</strong>
+            <span>Removes transitions and animated spinners where possible.</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.reduceMotion}
+            aria-label="Reduce motion"
+            className={`settings-switch ${localProfile.reduceMotion ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                reduceMotion: !localProfile.reduceMotion,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Reduce transparency</strong>
+            <span>Makes the frosted theme panels opaque for easier reading.</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.reduceTransparency}
+            aria-label="Reduce transparency"
+            className={`settings-switch ${localProfile.reduceTransparency ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                reduceTransparency: !localProfile.reduceTransparency,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Sidebar</span>
+          {localProfile.hiddenSections.length > 0 && (
+            <span>{localProfile.hiddenSections.length} HIDDEN</span>
+          )}
+        </div>
+        <p className="settings-copy">
+          Collapse the sidebar to its icons, hide pages you don&apos;t use, and choose the page
+          Daymap opens on. Appearance and Settings stay pinned at the bottom.
+        </p>
+        <div className="settings-row">
+          <div>
+            <strong>Collapsed sidebar</strong>
+            <span>Show icons only until you expand it again.</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.sidebarCollapsed}
+            aria-label="Collapsed sidebar"
+            className={`settings-switch ${localProfile.sidebarCollapsed ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                sidebarCollapsed: !localProfile.sidebarCollapsed,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Sidebar badges</strong>
+            <span>Show overdue and unread counts beside the pages.</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.showBadges}
+            aria-label="Sidebar badges"
+            className={`settings-switch ${localProfile.showBadges ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                showBadges: !localProfile.showBadges,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Open on</strong>
+            <span>The page Daymap shows when it starts.</span>
+          </div>
+          <select
+            className="settings-select"
+            value={localProfile.defaultSection}
+            aria-label="Page to open on"
+            onChange={(event) =>
+              onLocalProfileChange({
+                ...localProfile,
+                defaultSection: event.target.value as Section,
+              })
+            }
+          >
+            {START_PAGES.map((page) => (
+              <option key={page.id} value={page.id}>
+                {page.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="theme-group-label">
+          <span>Pages</span>
+          <span>REORDER OR HIDE</span>
+        </div>
+        <div className="sidebar-order-list">
+          {localProfile.sectionOrder.map((id, index) => {
+            const meta = SECTION_META[id];
+            const hidden = localProfile.hiddenSections.includes(id);
+            return (
+              <div className="sidebar-order-row" key={id}>
+                <span className="sidebar-order-name">
+                  <Icon name={meta.icon} size={15} />
+                  <span>{meta.label}</span>
+                </span>
+                <div className="sidebar-order-actions">
+                  <button
+                    type="button"
+                    className="order-button"
+                    disabled={index === 0}
+                    aria-label={`Move ${meta.label} up`}
+                    onClick={() => moveSection(id, -1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="order-button"
+                    disabled={index === localProfile.sectionOrder.length - 1}
+                    aria-label={`Move ${meta.label} down`}
+                    onClick={() => moveSection(id, 1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!hidden}
+                    aria-label={`Show ${meta.label}`}
+                    title={hidden ? `Show ${meta.label}` : `Hide ${meta.label}`}
+                    className={`settings-switch ${hidden ? "" : "on"}`}
+                    onClick={() => toggleSection(id)}
+                  >
+                    <span />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>View defaults</span>
+        </div>
+        <p className="settings-copy">
+          The timetable opens in Day view unless you ask it to remember the last view. Task
+          filters, sorting and grouping, and message previews live here too.
+        </p>
+        <div className="settings-row">
+          <div>
+            <strong>Remember timetable view</strong>
+            <span>
+              {localProfile.timetableSaveView
+                ? `Opens in ${localProfile.timetableView === "week" ? "Week" : "Day"} view, the last one you used.`
+                : "Off, so the timetable always opens in Day view."}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.timetableSaveView}
+            aria-label="Remember timetable view"
+            className={`settings-switch ${localProfile.timetableSaveView ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                timetableSaveView: !localProfile.timetableSaveView,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Remember task view</strong>
+            <span>Reopen Tasks with the filter, sort and grouping you last used.</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.taskSaveView}
+            aria-label="Remember task view"
+            className={`settings-switch ${localProfile.taskSaveView ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                taskSaveView: !localProfile.taskSaveView,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+        {localProfile.taskSaveView && (
+          <>
+            <div className="settings-row">
+              <div>
+                <strong>Task filter</strong>
+                <span>Which tasks Tasks opens on.</span>
+              </div>
+              <select
+                className="settings-select"
+                value={localProfile.taskFilter}
+                aria-label="Default task filter"
+                onChange={(event) =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    taskFilter: event.target.value as LocalProfile["taskFilter"],
+                  })
+                }
+              >
+                <option value="upcoming">Upcoming</option>
+                <option value="overdue">Overdue</option>
+                <option value="completed">Completed</option>
+                <option value="all">All</option>
+              </select>
+            </div>
+            <div className="settings-row">
+              <div>
+                <strong>Task sorting</strong>
+                <span>The order inside each group.</span>
+              </div>
+              <select
+                className="settings-select"
+                value={localProfile.taskSort}
+                aria-label="Default task sorting"
+                onChange={(event) =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    taskSort: event.target.value as LocalProfile["taskSort"],
+                  })
+                }
+              >
+                <option value="due">Due date</option>
+                <option value="class">Class</option>
+                <option value="name">Name</option>
+              </select>
+            </div>
+            <div className="settings-row">
+              <div>
+                <strong>Task grouping</strong>
+                <span>Group tasks by date or by class.</span>
+              </div>
+              <select
+                className="settings-select"
+                value={localProfile.taskGrouping}
+                aria-label="Default task grouping"
+                onChange={(event) =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    taskGrouping: event.target.value as LocalProfile["taskGrouping"],
+                  })
+                }
+              >
+                <option value="date">Date</option>
+                <option value="class">Class</option>
+              </select>
+            </div>
+          </>
+        )}
+        <div className="settings-row">
+          <div>
+            <strong>Message previews</strong>
+            <span>How much of each message appears in the list.</span>
+          </div>
+          <select
+            className="settings-select"
+            value={localProfile.messagePreview}
+            aria-label="Message previews"
+            onChange={(event) =>
+              onLocalProfileChange({
+                ...localProfile,
+                messagePreview: event.target.value as LocalProfile["messagePreview"],
+              })
+            }
+          >
+            <option value="full">Preview text</option>
+            <option value="subject">Subject only</option>
+            <option value="compact">Compact rows</option>
+          </select>
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Local profile</span>
+        </div>
+        <p className="settings-copy">
+          Change the name and avatar Daymap shows on this computer. Your school and Daymap still
+          see your real details.
+        </p>
+        <form
+          className="local-profile-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            saveDisplayName();
+          }}
+        >
+          <label htmlFor="local-display-name">Display name</label>
+          <div className="local-name-controls">
+            <input
+              id="local-display-name"
+              className="local-name-input"
+              value={nameDraft}
+              maxLength={60}
+              placeholder={displayName(user)}
+              onChange={(event) => setNameDraft(event.target.value)}
+              aria-label="Local display name"
+            />
+            <button
+              type="submit"
+              className="secondary-button"
+              disabled={!nameDirty}
+            >
+              Save
+            </button>
+          </div>
+          <small>
+            {localProfile.displayName
+              ? `Showing “${accountName}” instead of “${displayName(user)}”.`
+              : `Currently showing the name Daymap returns: “${displayName(user)}”.`}
+          </small>
+        </form>
+        <div className="settings-row">
+          <div>
+            <strong>Avatar colour</strong>
+            <span>Used behind your initials instead of the default gradient.</span>
+          </div>
+          <ColourSwatches
+            label="Avatar colour"
+            value={localProfile.avatarColour}
+            onPick={(colour) =>
+              onLocalProfileChange({ ...localProfile, avatarColour: colour })
+            }
+          />
+        </div>
+        <div className="settings-row">
+          <div>
+            <strong>Profile picture</strong>
+            <span>
+              Use a picture from this device. It is cropped to a circle and stays on this
+              computer.
+            </span>
+          </div>
+          <div className="profile-photo-controls">
+            <input
+              ref={photoInput}
+              type="file"
+              accept="image/*"
+              className="profile-photo-input"
+              onChange={(event) => {
+                void choosePhoto(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+              aria-label="Choose profile picture"
+            />
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => photoInput.current?.click()}
+            >
+              {localProfile.avatarImage ? "Change picture" : "Choose picture"}
+            </button>
+            {localProfile.avatarImage && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setPhotoError(null);
+                  onLocalProfileChange({ ...localProfile, avatarImage: "" });
+                }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+        {photoError && (
+          <p className="settings-update-error" role="alert">
+            {photoError}
+          </p>
+        )}
+        {hasLocalProfile && (
+          <div className="settings-row">
+            <div>
+              <strong>Reset local profile</strong>
+              <span>
+                Restores the Daymap name and default avatar, and clears colours, class and
+                teacher names.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() => onLocalProfileChange(emptyLocalProfile())}
+            >
+              Reset
+            </button>
+          </div>
+        )}
+        <div className="settings-note">
+          <Icon name="info" size={13} />
+          <span>
+            Saved on this computer for this Daymap account. Nothing here is sent to Daymap.
+          </span>
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Class names and colours</span>
+          {taggedClasses > 0 && <span>{taggedClasses} SET</span>}
+        </div>
+        <p className="settings-copy">
+          Rename a class on this computer, give it an optional emoji or letter, and choose the
+          colour it uses in the timetable, task lists and overview. Daymap still sees the
+          original name.
+        </p>
+        {classColourOptions.length === 0 ? (
+          <p className="overdue-empty">Classes appear here after a refresh.</p>
+        ) : (
+          <div className="class-label-list">
+            {classColourOptions.map((entry) => (
+              <div className="class-label-row" key={entry.key}>
+                <span className="class-label-original" title={entry.name}>
+                  {entry.name}
+                </span>
+                <input
+                  className="class-icon-input"
+                  value={localProfile.classIcons?.[entry.key] ?? ""}
+                  maxLength={8}
+                  placeholder=""
+                  title="Optional icon"
+                  aria-label={`Icon for ${entry.name}`}
+                  onChange={(event) =>
+                    onLocalProfileChange(
+                      withClassIcon(localProfile, entry.labels, event.target.value),
+                    )
+                  }
+                />
+                <input
+                  className="class-name-input"
+                  value={localProfile.classNames?.[entry.key] ?? ""}
+                  maxLength={40}
+                  placeholder={entry.name}
+                  aria-label={`Display name for ${entry.name}`}
+                  onChange={(event) =>
+                    onLocalProfileChange(
+                      withClassLabel(localProfile, entry.labels, event.target.value),
+                    )
+                  }
+                />
+                <ColourSwatches
+                  label={`Colour for ${entry.name}`}
+                  value={classColourOf(entry.labels)}
+                  onPick={(colour) =>
+                    onLocalProfileChange(
+                      withClassColour(localProfile, entry.labels, colour),
+                    )
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        {(taggedClasses > 0 || taggedAssignments > 0) && (
+          <div className="settings-row">
+            <div>
+              <strong>Saved colours</strong>
+              <span>
+                {taggedClasses} {taggedClasses === 1 ? "class" : "classes"} and{" "}
+                {taggedAssignments}{" "}
+                {taggedAssignments === 1 ? "assignment" : "assignments"} set.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() =>
+                onLocalProfileChange({
+                  ...localProfile,
+                  classColours: {},
+                  taskColours: {},
+                })
+              }
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+        <div className="settings-note">
+          <Icon name="info" size={13} />
+          <span>
+            The icon is optional, assignment colours are set on each task, and everything here
+            stays on this computer.
+          </span>
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
+          <span>Message names and colours</span>
+          {taggedSenders > 0 && <span>{taggedSenders} TAGGED</span>}
+        </div>
+        <p className="settings-copy">
+          Rename the teachers and senders who appear in your messages, and give each one a
+          colour. Search for anyone else Daymap knows.
+        </p>
+
+        <div className="contact-colour-search">
+          <div className="search-field">
+            <Icon name="search" size={14} />
+            <input
+              value={contactQuery}
+              onChange={(event) => setContactQuery(event.target.value)}
+              placeholder="Search contacts by name (minimum 3 characters)"
+              aria-label="Search contacts for a colour"
+              disabled={!canSearchContacts}
+            />
+            {contactSearching && <span className="spinner" />}
+            {contactQuery && !contactSearching && (
+              <button
+                type="button"
+                className="clear-search"
+                onClick={() => setContactQuery("")}
+                aria-label="Clear contact search"
+              >
+                <Icon name="close" size={13} />
+              </button>
+            )}
+          </div>
+          {!canSearchContacts && (
+            <span className="compose-hint">
+              Contact search is available in the desktop app.
+            </span>
+          )}
+          {contactError && (
+            <div className="inline-error" role="alert">
+              <Icon name="warning" size={13} />
+              <span>{contactError}</span>
+            </div>
+          )}
+          {!contactSearching &&
+            canSearchContacts &&
+            contactQuery.trim().length >= 3 &&
+            !contactError &&
+            contactResults.length === 0 && (
+              <span className="compose-hint">No matching contacts.</span>
+            )}
+          {contactResults.length > 0 && (
+            <div className="sender-colour-list contact-colour-results">
+              {contactResults.map((person) => (
+                <PersonColourRow
+                  key={person.id}
+                  name={person.title}
+                  meta={person.typeLabel}
+                  colour={senderColour(localProfile, person.title)}
+                  onPick={(colour) => setSenderColour(person.title, colour)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {teacherOptions.length > 0 && (
+          <div className="colour-group">
+            <span className="colour-group-label">Teachers in your subjects</span>
+            <div className="class-label-list">
+              {teacherOptions.map((teacher) => (
+                <div className="class-label-row teacher-row" key={teacher.key}>
+                  <span className="class-label-original" title={teacher.name}>
+                    {teacher.name}
+                  </span>
+                  <input
+                    className="class-name-input teacher-name-input"
+                    value={localNameFor(localProfile, teacher.name)}
+                    maxLength={40}
+                    placeholder={teacher.name}
+                    aria-label={`Display name for ${teacher.name}`}
+                    onChange={(event) =>
+                      onLocalProfileChange(
+                        withTeacherName(
+                          localProfile,
+                          teacher.name,
+                          event.target.value,
+                        ),
+                      )
+                    }
+                  />
+                  <ColourSwatches
+                    label={`Colour for ${teacher.name}`}
+                    value={senderColour(localProfile, teacher.name)}
+                    onPick={(colour) => setSenderColour(teacher.name, colour)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="colour-group">
+          <span className="colour-group-label">Message senders</span>
+          {messageSenderOptions.length === 0 ? (
+            <p className="overdue-empty">
+              No other senders yet. Names and colours appear here after a refresh.
+            </p>
+          ) : (
+            <div className="class-label-list">
+              {messageSenderOptions.map((sender) => (
+                <div className="class-label-row teacher-row" key={sender.key}>
+                  <span className="class-label-original" title={sender.original}>
+                    {sender.name}
+                  </span>
+                  <input
+                    className="class-name-input teacher-name-input"
+                    value={localNameFor(localProfile, sender.original)}
+                    maxLength={40}
+                    placeholder={sender.original}
+                    aria-label={`Display name for ${sender.original}`}
+                    onChange={(event) =>
+                      onLocalProfileChange(
+                        withTeacherName(
+                          localProfile,
+                          sender.original,
+                          event.target.value,
+                        ),
+                      )
+                    }
+                  />
+                  <ColourSwatches
+                    label={`Colour for ${sender.original}`}
+                    value={senderColour(localProfile, sender.original)}
+                    onPick={(colour) => setSenderColour(sender.original, colour)}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {taggedSenders > 0 && (
+          <div className="settings-row">
+            <div>
+              <strong>Saved colours</strong>
+              <span>
+                {taggedSenders} {taggedSenders === 1 ? "sender" : "senders"} tagged on this
+                computer.
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() =>
+                onLocalProfileChange({ ...localProfile, senderColours: {} })
+              }
+            >
+              Clear all
+            </button>
+          </div>
+        )}
+        <div className="settings-note">
+          <Icon name="info" size={13} />
+          <span>Names and colours stay on this computer and are not sent to Daymap.</span>
         </div>
       </section>
 
@@ -794,6 +2475,39 @@ export function Settings({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function PersonColourRow({
+  name,
+  meta,
+  colour,
+  onPick,
+}: {
+  name: string;
+  meta?: string | null;
+  colour: string;
+  onPick: (colour: string) => void;
+}) {
+  return (
+    <div className="sender-colour-row">
+      <span className="sender-colour-name">
+        <span
+          className="sender-tag"
+          style={{ background: colour || "var(--subtle)" }}
+          aria-hidden="true"
+        />
+        <span className="person-colour-copy">
+          {name}
+          {meta && <small>{meta}</small>}
+        </span>
+      </span>
+      <ColourSwatches
+        label={`Colour for ${name}`}
+        value={colour}
+        onPick={onPick}
+      />
     </div>
   );
 }

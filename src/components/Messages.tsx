@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { errorText, invoke, listen, openExternal } from "../api";
+import { errorText, invoke, isTauri, listen, openExternal } from "../api";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   decodeHtmlEntities,
@@ -9,12 +9,22 @@ import {
   stripHtml,
 } from "../dates";
 import { Icon, type IconName } from "../icons";
+import { mergeRecipientIds, parseSentTo } from "../messageRecipients";
+import {
+  senderColour,
+  senderDisplayName,
+  withSenderColour,
+} from "../localProfile";
 import type {
+  CacheSettings,
   Dashboard,
   DaymapMessage,
+  LocalProfile,
   MessageFolder,
   MessagePerson,
 } from "../types";
+import { ColourSwatches } from "./ColourSwatches";
+import { SenderLabel } from "./SenderLabel";
 
 const DEFAULT_FOLDERS: MessageFolder[] = [
   { id: "1", title: "Inbox", folderType: 1, itemCount: 0 },
@@ -34,6 +44,8 @@ interface MessagesProps {
   obtaining: boolean;
   onMarkRead: (messageId: number) => void;
   onRefresh: () => void;
+  profile: LocalProfile;
+  onProfileChange: (profile: LocalProfile) => void;
 }
 
 export function Messages({
@@ -42,6 +54,8 @@ export function Messages({
   obtaining,
   onMarkRead,
   onRefresh,
+  profile,
+  onProfileChange,
 }: MessagesProps) {
   const [folders, setFolders] = useState<MessageFolder[]>(DEFAULT_FOLDERS);
   const [folderId, setFolderId] = useState("1");
@@ -54,6 +68,27 @@ export function Messages({
   const [composing, setComposing] = useState(false);
   const [composeRecipients, setComposeRecipients] = useState<MessagePerson[]>([]);
   const [peopleFor, setPeopleFor] = useState<DaymapMessage | null>(null);
+  // The People list is built from cached contacts, so it only exists while
+  // contact caching is on. With it off there is nothing to show, so the button
+  // is hidden entirely rather than opening an empty panel.
+  // Sample data has no cache settings, but the People dialog can still list
+  // the message's SentTo names, so it stays available there.
+  const [contactsCached, setContactsCached] = useState(demo);
+
+  useEffect(() => {
+    if (demo || !isTauri()) return;
+    let cancelled = false;
+    void invoke<CacheSettings>("load_cache_settings")
+      .then((settings) => {
+        if (!cancelled) setContactsCached(settings.contacts);
+      })
+      .catch(() => {
+        if (!cancelled) setContactsCached(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [demo]);
 
   useEffect(() => {
     if (demo) return;
@@ -192,7 +227,7 @@ export function Messages({
   if (folderId === "10") emptyIcon = "mail";
 
   return (
-    <div className="messages-layout">
+    <div className={`messages-layout message-preview-${profile.messagePreview}`}>
       <section className="message-list-panel">
         <div className="message-controls">
           <div className="message-search-row">
@@ -296,7 +331,12 @@ export function Messages({
                 <span className={`unread-dot ${message.read ? "read" : ""}`} />
                 <span className="message-list-copy">
                   <span className="message-list-meta">
-                    <strong>{message.senderName || "Daymap"}</strong>
+                    <SenderLabel
+                      name={message.senderName}
+                      profile={profile}
+                      user={dashboard.user}
+                      variant="strong"
+                    />
                     <span>{formatRelativeShort(parseDaymapDate(message.sentOn))}</span>
                   </span>
                   <span
@@ -330,8 +370,13 @@ export function Messages({
             message={selectedMessage}
             schoolCode={dashboard.user.schoolCode}
             demo={demo}
-            onPeople={() => setPeopleFor(selectedMessage)}
+            onPeople={
+              contactsCached ? () => setPeopleFor(selectedMessage) : undefined
+            }
             onRefresh={onRefresh}
+            profile={profile}
+            onProfileChange={onProfileChange}
+            user={dashboard.user}
           />
         ) : (
           <div className="empty-state">
@@ -376,6 +421,9 @@ interface MessageDetailProps {
   notice?: boolean;
   onPeople?: () => void;
   onRefresh?: () => void;
+  profile?: LocalProfile;
+  onProfileChange?: (profile: LocalProfile) => void;
+  user?: Dashboard["user"];
 }
 
 export function MessageDetail({
@@ -385,19 +433,25 @@ export function MessageDetail({
   notice = false,
   onPeople,
   onRefresh,
+  profile,
+  onProfileChange,
+  user,
 }: MessageDetailProps) {
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attaching, setAttaching] = useState(false);
+  const [colourOpen, setColourOpen] = useState(false);
 
   useEffect(() => {
     setReplyText("");
     setSendError(null);
+    setColourOpen(false);
   }, [message.id]);
 
-  const sender = message.senderName || "Daymap";
+  const sender = senderDisplayName(user, profile, message.senderName);
+  const colour = profile ? senderColour(profile, message.senderName) : "";
   const subject = decodeHtmlEntities(message.subject);
   const body = stripHtml(message.text, 200_000) || "This message has no text.";
   const allowReply = !notice && Boolean(onRefresh);
@@ -464,19 +518,38 @@ export function MessageDetail({
       <div className="message-detail-scroll">
         <div className="message-detail-inner">
           <div className="message-detail-head">
-            <div className="avatar detail-avatar">{initialsFromName(sender)}</div>
+            <div
+              className="avatar detail-avatar"
+              style={colour ? { background: colour } : undefined}
+            >
+              {initialsFromName(sender)}
+            </div>
             <div className="message-detail-meta">
               <strong>{sender}</strong>
               <span>{meta || "Daymap"}</span>
             </div>
             <div className="message-detail-actions">
+              {!notice && profile && onProfileChange && (
+                <button
+                  type="button"
+                  className="secondary-button compact sender-colour-button"
+                  onClick={() => setColourOpen((open) => !open)}
+                  aria-expanded={colourOpen}
+                  title={`Set a colour for ${sender}`}
+                >
+                  <span
+                    className={`colour-dot ${colour ? "" : "empty"}`}
+                    style={colour ? { background: colour } : undefined}
+                  />
+                  <span>Colour</span>
+                </button>
+              )}
               {!notice && !message.read && <span className="pill unread-pill">UNREAD</span>}
               {!notice && message.sentTo && onPeople && (
                 <button
                   type="button"
                   className="secondary-button compact"
                   onClick={onPeople}
-                  disabled={demo}
                   title="See everyone this message was sent to"
                 >
                   <Icon name="people" size={13} />
@@ -485,6 +558,25 @@ export function MessageDetail({
               )}
             </div>
           </div>
+
+          {!notice && profile && onProfileChange && colourOpen && (
+            <div className="sender-colour-panel">
+              <span>
+                Colour for <strong>{sender}</strong>
+              </span>
+              <ColourSwatches
+                label={`Colour for ${sender}`}
+                value={colour}
+                onPick={(next) => {
+                  if (profile && onProfileChange) {
+                    onProfileChange(
+                      withSenderColour(profile, message.senderName, next),
+                    );
+                  }
+                }}
+              />
+            </div>
+          )}
 
           <h2 className="message-detail-subject" title={subject}>
             {subject}
@@ -874,16 +966,31 @@ function PeopleModal({
   onClose: () => void;
   onCompose: (recipients: MessagePerson[]) => void;
 }) {
-  const [people, setPeople] = useState<MessagePerson[]>([]);
+  const [initial] = useState(() => parseSentTo(message.sentTo ?? ""));
+  const [people, setPeople] = useState<MessagePerson[]>(initial.people);
+  const [audience, setAudience] = useState<string | null>(initial.audience);
   const [query, setQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    initial.people.length === 0 && !initial.audience,
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Daymap's message carries the audience as free text; the thread endpoint
+    // returns no contact records, so this is the reliable source. The live call
+    // is only used to swap in real contact ids when the school does return them.
+    const parsed = parseSentTo(message.sentTo ?? "");
+    setPeople(parsed.people);
+    setAudience(parsed.audience);
+    setSelectedIds(new Set());
+    setQuery("");
+    setError(null);
+    setLoading(parsed.people.length === 0 && !parsed.audience);
     if (demo) {
-      setError("Recipient details are unavailable in sample mode.");
-      setLoading(false);
+      if (parsed.people.length === 0 && !parsed.audience) {
+        setError("Recipient details are unavailable in sample mode.");
+      }
       return;
     }
     let cancelled = false;
@@ -892,9 +999,14 @@ function PeopleModal({
         const loaded = await invoke<MessagePerson[]>("load_message_recipients", {
           messageId: message.id,
         });
-        if (!cancelled) setPeople(loaded);
+        if (!cancelled) {
+          setPeople((current) => mergeRecipientIds(current, loaded));
+          setError(null);
+        }
       } catch (cause) {
-        if (!cancelled) setError(errorText(cause));
+        if (!cancelled && parsed.people.length === 0 && !parsed.audience) {
+          setError(errorText(cause));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -902,7 +1014,7 @@ function PeopleModal({
     return () => {
       cancelled = true;
     };
-  }, [demo, message.id]);
+  }, [demo, message.id, message.sentTo]);
 
   const sorted = useMemo(
     () =>
@@ -923,6 +1035,9 @@ function PeopleModal({
   }, [query, sorted]);
   const allSelected = people.length > 0 && selectedIds.size === people.length;
   const selected = sorted.filter((person) => selectedIds.has(person.id));
+  // Recipients with no contact id can be shown but cannot start a message:
+  // Daymap needs a real contact id to address it.
+  const selectedHasSynthetic = selected.some((person) => person.id < 0);
 
   const toggle = (id: number) => {
     setSelectedIds((current) => {
@@ -944,7 +1059,7 @@ function PeopleModal({
         <div className="modal-head">
           <div>
             <h2 id="people-title">People</h2>
-            <p>{message.sentTo || "Everyone on this message"}</p>
+            <p>Who this message was sent to</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
             <Icon name="close" size={17} />
@@ -952,6 +1067,17 @@ function PeopleModal({
         </div>
 
         <div className="modal-body people-body">
+          {audience && (
+            <div className="people-audience">
+              <span className="avatar person-avatar">
+                <Icon name="people" size={14} />
+              </span>
+              <span className="people-audience-copy">
+                <strong>{audience}</strong>
+                <small>Audience recorded by Daymap</small>
+              </span>
+            </div>
+          )}
           {loading ? (
             <div className="message-list-loading">
               <span className="spinner" />
@@ -963,11 +1089,17 @@ function PeopleModal({
               <span>{error}</span>
             </div>
           ) : people.length === 0 ? (
-            <div className="empty-state small">
-              <Icon name="people" size={30} />
-              <strong>No people returned</strong>
-              <span>Daymap didn't provide the recipient list for this message.</span>
-            </div>
+            audience ? (
+              <p className="compose-hint people-audience-note">
+                Daymap doesn't provide the individual names for this audience.
+              </p>
+            ) : (
+              <div className="empty-state small">
+                <Icon name="people" size={30} />
+                <strong>No people returned</strong>
+                <span>Daymap didn't provide the recipient list for this message.</span>
+              </div>
+            )
           ) : (
             <>
               <div className="search-field">
@@ -1014,7 +1146,10 @@ function PeopleModal({
                       </span>
                       <span className="people-copy">
                         <strong>{person.title}</strong>
-                        <small>{person.typeLabel} · ID {person.id}</small>
+                        <small>
+                          {person.typeLabel}
+                          {person.id > 0 ? ` · ID ${person.id}` : ""}
+                        </small>
                       </span>
                     </button>
                   );
@@ -1026,12 +1161,20 @@ function PeopleModal({
 
         {!loading && !error && people.length > 0 && (
           <div className="modal-footer">
-            <span>{selectedIds.size} selected</span>
+            <span>
+              {selectedIds.size} selected
+              {selectedHasSynthetic ? " · some names have no contact id" : ""}
+            </span>
             <button
               type="button"
               className="small-primary"
               onClick={() => onCompose(selected)}
-              disabled={selected.length === 0 || demo}
+              disabled={selected.length === 0 || demo || selectedHasSynthetic}
+              title={
+                selectedHasSynthetic
+                  ? "These names were listed without a contact id, so they can't be messaged from here."
+                  : undefined
+              }
             >
               <Icon name="compose" size={13} />
               Message Selected

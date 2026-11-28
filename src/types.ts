@@ -37,6 +37,116 @@ export interface CacheSettings {
   contacts: boolean;
 }
 
+/// A colour in the advanced theme, with its place along the gradient.
+export interface CustomThemeColour {
+  colour: string;
+  /// 0–100 along the gradient's direction.
+  position: number;
+}
+
+/// A user-built gradient surface for the advanced theme.
+export interface CustomTheme {
+  colours: CustomThemeColour[];
+  /// Degrees, 0–360.
+  angle: number;
+  /// Softening in pixels, 0–50.
+  blur: number;
+}
+
+/// A gradient the user saved, shown as its own theme tile.
+export interface SavedGradient {
+  id: string;
+  name: string;
+  theme: CustomTheme;
+}
+
+export type Density = "comfortable" | "compact";
+export type TextSize = "small" | "medium" | "large";
+export type BackgroundFit = "cover" | "contain";
+export type TaskFilterId = "upcoming" | "overdue" | "completed" | "all";
+export type TaskSort = "due" | "class" | "name";
+export type TaskGrouping = "date" | "class";
+export type MessagePreview = "full" | "subject" | "compact";
+export type TimetableView = "day" | "week";
+
+/// The five pages in the sidebar's main list. Appearance and Settings always
+/// stay pinned at the bottom, in the same place.
+
+/// Cosmetic settings kept on this computer for one Daymap account. None of it
+/// is sent to Daymap, so a custom name or colour only changes what this app
+/// shows.
+export interface LocalProfile {
+  /// Replaces the name Daymap returns when it is set.
+  displayName: string;
+  /// Replaces the default blue-to-violet avatar with a solid colour.
+  avatarColour: string;
+  /// A small data URL from a picture on this device. Empty uses initials.
+  avatarImage: string;
+  /// Theme preset id; empty follows the operating system. `"custom"` uses
+  /// `customTheme`.
+  theme: string;
+  /// The advanced theme's gradient, kept even while another theme is active.
+  customTheme: CustomTheme;
+  /// Background preset id; empty is the theme's plain background.
+  background: string;
+  /// A local wallpaper data URL. Takes priority over the background preset.
+  backgroundImage: string;
+  /// Extend the background behind the sidebar and top bar instead of keeping
+  /// it in the main content area.
+  backgroundFull: boolean;
+  /// How much the theme's surface colour veils a wallpaper picture, 0–90.
+  backgroundDim: number;
+  /// Wallpaper softening in pixels, 0–40.
+  backgroundBlur: number;
+  /// Whether a wallpaper fills the window or is fully visible inside it.
+  backgroundFit: BackgroundFit;
+  /// Overrides the theme accent. Empty uses the theme's own accent.
+  accent: string;
+  /// Gradients the user saved from the advanced editor.
+  gradientPresets: SavedGradient[];
+  /// Interface spacing.
+  density: Density;
+  /// Overall interface scale.
+  textSize: TextSize;
+  /// Removes transitions and animation across the interface.
+  reduceMotion: boolean;
+  /// Makes panels opaque instead of frosted glass.
+  reduceTransparency: boolean;
+  /// Sidebar collapses to its icons.
+  sidebarCollapsed: boolean;
+  /// Main sections removed from the sidebar.
+  hiddenSections: MainSection[];
+  /// Main section order in the sidebar.
+  sectionOrder: MainSection[];
+  /// Page opened when the app starts.
+  defaultSection: Section;
+  /// Show overdue and unread counts next to the sidebar items.
+  showBadges: boolean;
+  /// Timetable opens in Day view unless this remembers the last one.
+  timetableSaveView: boolean;
+  timetableView: TimetableView;
+  /// Tasks remember the filter, sort and grouping below.
+  taskSaveView: boolean;
+  taskFilter: TaskFilterId;
+  taskSort: TaskSort;
+  taskGrouping: TaskGrouping;
+  /// How much of a message appears in the list.
+  messagePreview: MessagePreview;
+  /// Local class names by normalised class name or code (see `classKey`).
+  classNames: Record<string, string>;
+  /// A short emoji or letter shown beside a class name, by `classKey`.
+  classIcons: Record<string, string>;
+  /// Local teacher names by normalised name (see `senderKey`).
+  teacherNames: Record<string, string>;
+  /// Message colours by normalised sender name (see `senderKey`).
+  senderColours: Record<string, string>;
+  /// Class colours by normalised class name or code (see `classKey`). Used in
+  /// the timetable, task lists and class overview.
+  classColours: Record<string, string>;
+  /// Per-assignment colours by task id. These win over the class colour.
+  taskColours: Record<string, string>;
+}
+
 export interface DaymapMessage {
   id: number;
   subject: string;
@@ -75,7 +185,9 @@ export interface Dashboard {
   offline?: boolean;
 }
 
-export type Section = "overview" | "tasks" | "messages" | "notices" | "timetable" | "settings";
+export type MainSection = "overview" | "tasks" | "messages" | "notices" | "timetable";
+
+export type Section = MainSection | "appearance" | "settings";
 
 export interface MessageFolder {
   id: string;

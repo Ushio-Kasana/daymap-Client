@@ -1,19 +1,31 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ClassTarget,
   Dashboard,
   DaymapUser,
+  LocalProfile,
+  MainSection,
   OverdueSettings,
   Section,
 } from "../types";
 import { errorText, invoke } from "../api";
+import { schoolLabel, taskIsOverdue, updatedLabel } from "../dates";
 import {
-  displayName,
-  initials,
-  schoolLabel,
-  taskIsOverdue,
-  updatedLabel,
-} from "../dates";
+  loadLocalProfile,
+  localDisplayName,
+  localInitials,
+  profileKey,
+  saveLocalProfile,
+} from "../localProfile";
+import {
+  THEME_OPTIONS,
+  activeGradient,
+  customThemeAccent,
+  customThemeBase,
+  customThemeGradient,
+  customThemeSurface,
+  isGradientTheme,
+} from "../appearance";
 import { Icon, type IconName } from "../icons";
 import { installHint, useUpdater, type UpdaterController } from "../updater";
 import { Tasks } from "./Tasks";
@@ -40,7 +52,7 @@ interface AppShellProps {
   onRefreshMinutesChange: (minutes: number) => void;
 }
 
-const NAV: Array<{ id: Section; label: string; icon: IconName }> = [
+const NAV: Array<{ id: MainSection; label: string; icon: IconName }> = [
   { id: "overview", label: "Overview", icon: "overview" },
   { id: "tasks", label: "Tasks", icon: "tasks" },
   { id: "messages", label: "Messages", icon: "messages" },
@@ -54,6 +66,7 @@ const TITLES: Record<Section, string> = {
   messages: "Messages",
   notices: "Notices",
   timetable: "Timetable",
+  appearance: "Appearance",
   settings: "Settings",
 };
 
@@ -78,6 +91,9 @@ export function AppShell({
   });
   const [overdueSettingsError, setOverdueSettingsError] = useState<string | null>(null);
   const [classTarget, setClassTarget] = useState<ClassTarget | null>(null);
+  const [localProfile, setLocalProfile] = useState<LocalProfile>(() =>
+    loadLocalProfile(user, demo),
+  );
 
   const openClass = useCallback((target: ClassTarget) => {
     setClassTarget(target);
@@ -116,26 +132,209 @@ export function AppShell({
     [demo],
   );
 
+  // The local profile follows the signed-in account. The key already loaded is
+  // tracked separately from the user object, so a refreshed copy of the same
+  // account cannot reload the profile and undo unsaved changes mid-session.
+  const loadedAccount = useRef(
+    user ? `${demo ? "demo" : "live"}:${profileKey(user)}` : "",
+  );
+  useEffect(() => {
+    const account = user ? `${demo ? "demo" : "live"}:${profileKey(user)}` : "";
+    if (account === loadedAccount.current) return;
+    loadedAccount.current = account;
+    setLocalProfile(loadLocalProfile(user, demo));
+  }, [user, demo]);
+
+  const changeLocalProfile = useCallback(
+    (profile: LocalProfile) => {
+      setLocalProfile(profile);
+      saveLocalProfile(user, demo, profile);
+    },
+    [user, demo],
+  );
+
+  // The gradient the current theme paints, if any. Resolved once so the canvas
+  // layer and the surface colours derived from it cannot disagree.
+  const activeThemeGradient = useMemo(
+    () =>
+      isGradientTheme(localProfile.theme)
+        ? activeGradient(
+            localProfile.theme,
+            localProfile.customTheme,
+            localProfile.gradientPresets,
+          )
+        : null,
+    [localProfile.theme, localProfile.customTheme, localProfile.gradientPresets],
+  );
+
+  // A theme preset overrides the operating system colours; no preset leaves
+  // the app following the system setting. Advanced gradients also pick their
+  // own light or dark surface from the colours the user chose, and the user
+  // can override the accent on top of any theme. This runs before paint so a
+  // restored text size or density does not briefly show the defaults.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (localProfile.theme) root.dataset.theme = localProfile.theme;
+    else delete root.dataset.theme;
+    root.dataset.density = localProfile.density;
+    root.dataset.textSize = localProfile.textSize;
+    if (localProfile.reduceMotion) root.dataset.reduceMotion = "true";
+    else delete root.dataset.reduceMotion;
+    if (localProfile.reduceTransparency) root.dataset.reduceTransparency = "true";
+    else delete root.dataset.reduceTransparency;
+
+    const surface = activeThemeGradient
+      ? customThemeSurface(activeThemeGradient)
+      : null;
+    if (surface) root.dataset.surface = surface;
+    else delete root.dataset.surface;
+
+    const accent =
+      localProfile.accent ||
+      (activeThemeGradient && surface
+        ? customThemeAccent(activeThemeGradient, surface)
+        : "");
+    if (accent) {
+      root.style.setProperty("--accent", accent);
+      root.style.setProperty(
+        "--accent-soft",
+        `color-mix(in srgb, ${accent} 16%, transparent)`,
+      );
+    } else {
+      root.style.removeProperty("--accent");
+      root.style.removeProperty("--accent-soft");
+    }
+  }, [
+    activeThemeGradient,
+    localProfile.theme,
+    localProfile.accent,
+    localProfile.density,
+    localProfile.textSize,
+    localProfile.reduceMotion,
+    localProfile.reduceTransparency,
+  ]);
+
+  const accountName = localDisplayName(user, localProfile);
   const overdue =
     dashboard?.tasks.filter((task) => taskIsOverdue(task, overdueSettings)).length ?? 0;
   const unread = dashboard?.messages.filter((message) => !message.read).length ?? 0;
   const flush = section === "messages" || section === "notices";
   const updater = useUpdater();
+  const hasBackground = Boolean(
+    localProfile.background || localProfile.backgroundImage,
+  );
+  // Colour and advanced themes paint the whole window themselves; Light,
+  // Dark and System leave the plain surface to CSS. Saved gradients use the
+  // same path through their `custom:<id>` theme id.
+  const themePreset = THEME_OPTIONS.find(
+    (option) => option.id === localProfile.theme && option.colour,
+  );
+  const themeCanvas = activeThemeGradient
+    ? {
+        image: customThemeGradient(activeThemeGradient),
+        base: customThemeBase(activeThemeGradient),
+        blur: activeThemeGradient.blur,
+      }
+    : themePreset
+      ? { image: themePreset.gradient, base: themePreset.base, blur: 0 }
+      : null;
+  const backgroundClass = [
+    localProfile.sidebarCollapsed ? "sidebar-collapsed" : "",
+    themeCanvas ? "theme-gradient" : "",
+    hasBackground ? "has-background" : "",
+    !localProfile.backgroundImage && localProfile.background
+      ? `bg-${localProfile.background}`
+      : "",
+    hasBackground && localProfile.backgroundFull ? "full-background" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  // The picture is its own layer so dim and blur can be controlled without
+  // blurring the interface above it. The veil follows the theme's surface
+  // colour, so a picture stays readable in light and dark themes.
+  const backgroundPhoto = localProfile.backgroundImage
+    ? {
+        backgroundImage: `linear-gradient(color-mix(in srgb, var(--bg) ${localProfile.backgroundDim}%, transparent), color-mix(in srgb, var(--bg) ${localProfile.backgroundDim}%, transparent)), url("${localProfile.backgroundImage}")`,
+        backgroundSize: localProfile.backgroundFit,
+        backgroundPosition: "center",
+        filter: localProfile.backgroundBlur
+          ? `blur(${localProfile.backgroundBlur}px)`
+          : undefined,
+      }
+    : undefined;
+
+  // Sections hidden or reordered in Appearance apply here; Appearance and
+  // Settings stay pinned at the bottom of the sidebar.
+  const visibleNav = useMemo(() => {
+    const order = localProfile.sectionOrder;
+    return [...NAV]
+      .sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
+      .filter((item) => !localProfile.hiddenSections.includes(item.id));
+  }, [localProfile.sectionOrder, localProfile.hiddenSections]);
+
+  // Open the page chosen in Appearance once per launch. A hidden page falls
+  // back to the first visible one instead.
+  const defaultOpened = useRef(false);
+  useEffect(() => {
+    if (defaultOpened.current) return;
+    defaultOpened.current = true;
+    const preferred = localProfile.defaultSection;
+    if (preferred === section) return;
+    if (preferred === "appearance" || preferred === "settings") {
+      onSection(preferred);
+      return;
+    }
+    if (!localProfile.hiddenSections.includes(preferred)) onSection(preferred);
+  }, []);
+
+  useEffect(() => {
+    if (section === "appearance" || section === "settings") return;
+    if (localProfile.hiddenSections.includes(section)) {
+      onSection(visibleNav[0]?.id ?? "overview");
+    }
+  }, [section, localProfile.hiddenSections, visibleNav, onSection]);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${backgroundClass}`}>
+      {backgroundPhoto && (
+        <div className="background-photo" aria-hidden="true" style={backgroundPhoto} />
+      )}
+      {themeCanvas && (
+        <div
+          className="theme-canvas"
+          aria-hidden="true"
+          style={{
+            backgroundImage: themeCanvas.image,
+            backgroundColor: themeCanvas.base,
+            filter: themeCanvas.blur ? `blur(${themeCanvas.blur}px)` : undefined,
+          }}
+        />
+      )}
       <aside className="sidebar">
         <div className="account-block">
-          <div className="avatar">{initials(user)}</div>
+          <div
+            className="avatar"
+            style={
+              localProfile.avatarColour
+                ? { background: localProfile.avatarColour }
+                : undefined
+            }
+          >
+            {localProfile.avatarImage ? (
+              <img className="avatar-photo" src={localProfile.avatarImage} alt="" />
+            ) : (
+              localInitials(user, localProfile)
+            )}
+          </div>
           <div className="account-copy">
-            <strong title={displayName(user)}>{displayName(user)}</strong>
+            <strong title={accountName}>{accountName}</strong>
             <span title={schoolLabel(user)}>{schoolLabel(user)}</span>
           </div>
           {demo && <span className="demo-pill">DEMO</span>}
         </div>
 
         <nav className="nav-list" aria-label="Main navigation">
-          {NAV.map((item) => {
+          {visibleNav.map((item) => {
             const badge =
               item.id === "tasks" ? overdue : item.id === "messages" ? unread : 0;
             return (
@@ -148,7 +347,7 @@ export function AppShell({
               >
                 <Icon name={item.icon} size={19} />
                 <span>{item.label}</span>
-                {badge > 0 && (
+                {localProfile.showBadges && badge > 0 && (
                   <b className={`badge ${item.id === "tasks" ? "red" : "blue"}`}>
                     {badge}
                   </b>
@@ -159,6 +358,15 @@ export function AppShell({
         </nav>
 
         <div className="nav-settings">
+          <button
+            type="button"
+            className={`nav-row ${section === "appearance" ? "active" : ""}`}
+            onClick={() => onSection("appearance")}
+            aria-current={section === "appearance" ? "page" : undefined}
+          >
+            <Icon name="sparkles" size={19} />
+            <span>Appearance</span>
+          </button>
           <button
             type="button"
             className={`nav-row ${section === "settings" ? "active" : ""}`}
@@ -183,6 +391,20 @@ export function AppShell({
             </span>
             {error && !demo && <small title={error}>{error}</small>}
           </div>
+          <button
+            type="button"
+            className="icon-button sidebar-collapse-button"
+            title={localProfile.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-label={localProfile.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() =>
+              changeLocalProfile({
+                ...localProfile,
+                sidebarCollapsed: !localProfile.sidebarCollapsed,
+              })
+            }
+          >
+            <Icon name={localProfile.sidebarCollapsed ? "right" : "left"} size={16} />
+          </button>
           <button
             type="button"
             className="icon-button"
@@ -257,6 +479,7 @@ export function AppShell({
               goTo={onSection}
               obtaining={loading}
               overdueSettings={overdueSettings}
+              profile={localProfile}
               onOpenClass={demo ? undefined : openClass}
             />
           ) : section === "tasks" ? (
@@ -266,6 +489,8 @@ export function AppShell({
               overdueSettings={overdueSettings}
               onOverdueSettingsChange={changeOverdueSettings}
               onOpenClass={demo ? undefined : openClass}
+              profile={localProfile}
+              onProfileChange={changeLocalProfile}
             />
           ) : section === "messages" ? (
             <Messages
@@ -274,6 +499,8 @@ export function AppShell({
               obtaining={loading}
               onMarkRead={onMarkMessageRead}
               onRefresh={onRefresh}
+              profile={localProfile}
+              onProfileChange={changeLocalProfile}
             />
           ) : section === "notices" ? (
             <Notices dashboard={dashboard} demo={demo} obtaining={loading} />
@@ -282,9 +509,12 @@ export function AppShell({
               dashboard={dashboard}
               demo={demo}
               onOpenClass={demo ? undefined : openClass}
+              profile={localProfile}
+              onProfileChange={changeLocalProfile}
             />
           ) : (
             <Settings
+              mode={section === "appearance" ? "appearance" : "settings"}
               user={user}
               demo={demo}
               refreshMinutes={refreshMinutes}
@@ -296,6 +526,10 @@ export function AppShell({
               overdueSettings={overdueSettings}
               onOverdueSettingsChange={changeOverdueSettings}
               overdueSettingsError={overdueSettingsError}
+              localProfile={localProfile}
+              onLocalProfileChange={changeLocalProfile}
+              messages={dashboard?.messages ?? []}
+              diary={dashboard?.diary ?? []}
             />
           )}
         </main>
@@ -306,6 +540,7 @@ export function AppShell({
           target={classTarget}
           tasks={dashboard?.tasks ?? []}
           overdueSettings={overdueSettings}
+          profile={localProfile}
           onClose={() => setClassTarget(null)}
         />
       )}

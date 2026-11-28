@@ -228,17 +228,24 @@ fn person_type_label(code: Option<i64>) -> String {
 }
 
 fn person_type_label_from(item: &Value) -> String {
-    if let Some(code) = field_i64(item, &["ContactType", "PersonType", "Type"]) {
-        return person_type_label(Some(code));
+    // Daymap can send ContactType (a profile kind: Contact/Emergency) and
+    // PersonType (the role: 1 Staff, 2 Student, 3 Parent) on the same entry.
+    // PersonType is the role the People list should show, so it wins.
+    for key in ["PersonType", "PersonTypeID", "PersonTypeId", "ContactType"] {
+        if let Some(code) = field_i64(item, &[key]) {
+            let label = person_type_label(Some(code));
+            if label != "Contact" {
+                return label;
+            }
+        }
     }
     let label = field_string(
         item,
         &[
+            "PersonTypeName",
+            "PersonType",
             "ContactTypeName",
             "ContactType",
-            "PersonType",
-            "PersonTypeName",
-            "Type",
         ],
     )
     .unwrap_or_default()
@@ -377,6 +384,29 @@ pub async fn load_folder_pages(
     Ok(all)
 }
 
+/// Thread responses are not consistent: some schools return recipient objects
+/// with contact ids, some only return the names, and the recipient list can sit
+/// on the thread itself rather than on each message. These are the keys the
+/// client looks in for that list.
+const RECIPIENT_KEYS: &[&str] = &[
+    "Recipients",
+    "recipients",
+    "People",
+    "people",
+    "Contacts",
+    "contacts",
+    "To",
+    "to",
+    "RecipientNames",
+    "recipientNames",
+    "MessageRecipients",
+    "messageRecipients",
+    "RecipientsDetailed",
+    "recipientsDetailed",
+    "SentTo",
+    "sentTo",
+];
+
 pub async fn load_recipients(
     http: &Client,
     api_base: &str,
@@ -388,19 +418,149 @@ pub async fn load_recipients(
     let value = portal.get(&path, token, &[]).await?;
     let mut seen = HashSet::new();
     let mut people = Vec::new();
+    // A recipient list on the thread object itself, then one per message.
+    collect_recipient_fields(&value, &mut seen, &mut people);
     for message in array_items(value, &["Messages", "messages", "Items", "items"]) {
-        for recipient in array_items(
-            message,
-            &["Recipients", "recipients", "People", "people", "Contacts", "contacts"],
-        ) {
-            if let Some(person) = normalize_person(&recipient) {
+        collect_recipient_fields(&message, &mut seen, &mut people);
+    }
+    Ok(people)
+}
+
+fn collect_recipient_fields(
+    value: &Value,
+    seen: &mut HashSet<i64>,
+    people: &mut Vec<MessagePerson>,
+) {
+    let Some(map) = value.as_object() else {
+        return;
+    };
+    for key in RECIPIENT_KEYS {
+        if let Some(recipients) = map.get(*key) {
+            collect_recipients(recipients, seen, people);
+        }
+    }
+}
+
+fn collect_recipients(
+    value: &Value,
+    seen: &mut HashSet<i64>,
+    people: &mut Vec<MessagePerson>,
+) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                collect_recipients(item, seen, people);
+            }
+        }
+        Value::String(text) => {
+            // Daymap separates names with semicolons ("Rivas, Ari; Tanaka,
+            // Marlow"), so commas must stay inside a surname-first name.
+            for name in text
+                .split(|character| character == ';' || character == '\n')
+                .map(str::trim)
+                .filter(|name| !name.is_empty() && !is_audience_label(name))
+            {
+                push_name_person(name, None, seen, people);
+            }
+        }
+        Value::Object(map) => {
+            if let Some(person) = normalize_person(value).or_else(|| person_from_name(value)) {
                 if seen.insert(person.id) {
                     people.push(person);
                 }
+                return;
+            }
+            for key in ["Person", "person", "Contact", "contact", "Recipient", "recipient"] {
+                if let Some(inner) = map.get(key) {
+                    collect_recipients(inner, seen, people);
+                }
             }
         }
+        _ => {}
     }
-    Ok(people)
+}
+
+/// A recipient object without a contact id still identifies who the message
+/// went to, so it is kept under a stable negative id. The People list can show
+/// it but cannot start a new message from it.
+fn person_from_name(value: &Value) -> Option<MessagePerson> {
+    let name = field_string(
+        value,
+        &[
+            "DisplaynameSurname",
+            "DisplayNameSurname",
+            "Displayname",
+            "DisplayName",
+            "FullName",
+            "fullName",
+            "Name",
+            "name",
+        ],
+    )?;
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return None;
+    }
+    Some(MessagePerson {
+        id: synthetic_person_id(&name),
+        title: name,
+        type_label: person_type_label_from(value),
+    })
+}
+
+fn push_name_person(
+    name: &str,
+    type_label: Option<String>,
+    seen: &mut HashSet<i64>,
+    people: &mut Vec<MessagePerson>,
+) {
+    let id = synthetic_person_id(name);
+    if seen.insert(id) {
+        people.push(MessagePerson {
+            id,
+            title: name.trim().to_string(),
+            // A name lifted from SentTo has no role yet. "Recipient" is
+            // honest; the cache fills in Student/Staff when it knows one.
+            type_label: type_label.unwrap_or_else(|| "Recipient".to_string()),
+        });
+    }
+}
+
+fn people_from_sent_to(text: &str) -> Vec<MessagePerson> {
+    let mut seen = HashSet::new();
+    let mut people = Vec::new();
+    for name in text
+        .split(|character| character == ';' || character == '\n')
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !is_audience_label(name))
+    {
+        push_name_person(name, None, &mut seen, &mut people);
+    }
+    people
+}
+
+/// Daymap records broadcast audiences as text such as "1753 people from
+/// School" or "Everyone in your class". They are not contact names and must
+/// not become selectable cache entries.
+fn is_audience_label(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    let has_people_count = lower.contains(" people")
+        && lower.chars().any(|character| character.is_ascii_digit());
+    has_people_count
+        || lower.starts_with("everyone")
+        || lower == "all"
+        || lower.starts_with("all ")
+        || lower.starts_with("whole school")
+        || lower.starts_with("entire school")
+}
+
+fn synthetic_person_id(name: &str) -> i64 {
+    let mut hash: u64 = 14_695_981_039_346_656_037;
+    for byte in name.trim().to_lowercase().bytes() {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    -(((hash % 1_000_000_000) as i64) + 1)
 }
 
 pub async fn search_contacts(
@@ -459,6 +619,9 @@ pub async fn sync_mailbox(
     .await?;
     let mut messages = HashMap::new();
     let mut message_ids = HashSet::new();
+    // Seeded from each message's SentTo text, then replaced by real contact
+    // records when the thread endpoint returns them.
+    let mut thread_people: HashMap<String, Vec<MessagePerson>> = HashMap::new();
 
     for folder in &folders {
         let folder_messages = retry::with_retries(
@@ -467,6 +630,16 @@ pub async fn sync_mailbox(
             || load_folder_pages(http, &session.api_base, token, &folder.id),
         )
         .await?;
+        if include_people {
+            for message in &folder_messages {
+                if let Some(sent_to) = message.sent_to.as_deref() {
+                    let members = people_from_sent_to(sent_to);
+                    if !members.is_empty() {
+                        thread_people.insert(message.id.to_string(), members);
+                    }
+                }
+            }
+        }
         message_ids.extend(folder_messages.iter().map(|message| message.id));
         messages.insert(folder.id.clone(), folder_messages);
     }
@@ -484,7 +657,6 @@ pub async fn sync_mailbox(
     } else {
         Vec::new()
     };
-    let mut thread_people = HashMap::new();
     let pending: Vec<i64> = message_ids
         .into_iter()
         .filter(|message_id| !known_threads.contains(message_id))

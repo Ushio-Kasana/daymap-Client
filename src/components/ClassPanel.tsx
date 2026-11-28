@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { errorText, invoke } from "../api";
 import {
-  classTint,
   formatDueLabel,
   formatShortDate,
   isoDate,
@@ -14,6 +13,7 @@ import {
   updatedLabel,
 } from "../dates";
 import { Icon } from "../icons";
+import { classIconFor, classNameFor, classTintFor } from "../localProfile";
 import type {
   AssessmentTask,
   AssignmentFile,
@@ -22,6 +22,7 @@ import type {
   ClassNote,
   ClassOverview,
   ClassTarget,
+  LocalProfile,
   OverdueSettings,
 } from "../types";
 
@@ -29,6 +30,7 @@ interface ClassPanelProps {
   target: ClassTarget;
   tasks: AssessmentTask[];
   overdueSettings: OverdueSettings;
+  profile: LocalProfile;
   onClose: () => void;
 }
 
@@ -36,6 +38,7 @@ export function ClassPanel({
   target,
   tasks,
   overdueSettings,
+  profile,
   onClose,
 }: ClassPanelProps) {
   const [overview, setOverview] = useState<ClassOverview | null>(null);
@@ -82,6 +85,8 @@ export function ClassPanel({
   }, [overview, tasks]);
 
   const name = overview?.name ?? target.className ?? "Class";
+  const displayName = classNameFor(profile, name, overview?.code ?? target.classCode) || name;
+  const classIcon = classIconFor(profile, name, overview?.code ?? target.classCode);
 
   return (
     <div
@@ -100,10 +105,19 @@ export function ClassPanel({
           <div className="class-modal-title">
             <span
               className="class-modal-stripe"
-              style={{ background: classTint(name) }}
+              style={{
+                background: classTintFor(
+                  profile,
+                  overview?.name ?? target.className,
+                  overview?.code ?? target.classCode,
+                )
+              }}
             />
             <div>
-              <h2 id="class-modal-title">{name}</h2>
+              <h2 id="class-modal-title">
+                {classIcon && <span className="class-icon">{classIcon}</span>}
+                {displayName}
+              </h2>
               <p>
                 {[overview?.code, overview?.subject]
                   .filter((value) => Boolean(value && value.trim()))

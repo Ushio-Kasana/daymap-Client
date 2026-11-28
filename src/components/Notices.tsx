@@ -67,6 +67,7 @@ export function Notices({
             message={selectedNotice}
             schoolCode={dashboard.user.schoolCode}
             demo={demo}
+            user={dashboard.user}
             notice
           />
         ) : (

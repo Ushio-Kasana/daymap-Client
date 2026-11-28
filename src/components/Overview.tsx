@@ -5,6 +5,7 @@ import type {
   Dashboard,
   DiaryItem,
   DaymapMessage,
+  LocalProfile,
   OverdueSettings,
   Section,
 } from "../types";
@@ -12,9 +13,7 @@ import {
   attendanceLabel,
   attendanceStatusForLesson,
   attendanceTint,
-  classTint,
   decodeHtmlEntities,
-  displayName,
   dueWithinWeek,
   formatDueLabel,
   formatHeaderDate,
@@ -29,12 +28,21 @@ import {
   taskIsOverdue,
 } from "../dates";
 import { Icon, type IconName } from "../icons";
+import {
+  classIconFor,
+  classNameFor,
+  classTintFor,
+  localDisplayName,
+  taskTint,
+} from "../localProfile";
+import { SenderLabel } from "./SenderLabel";
 
 interface OverviewProps {
   dashboard: Dashboard;
   goTo: (section: Section) => void;
   obtaining: boolean;
   overdueSettings: OverdueSettings;
+  profile: LocalProfile;
   onOpenClass?: (target: ClassTarget) => void;
 }
 
@@ -43,6 +51,7 @@ export function Overview({
   goTo,
   obtaining,
   overdueSettings,
+  profile,
   onOpenClass,
 }: OverviewProps) {
   const today = new Date();
@@ -66,7 +75,7 @@ export function Overview({
         (parseDaymapDate(left.start)?.getTime() ?? 0) -
         (parseDaymapDate(right.start)?.getTime() ?? 0),
     );
-  const firstName = dashboard.user.firstname?.trim() || displayName(dashboard.user).split(" ")[0];
+  const firstName = localDisplayName(dashboard.user, profile).split(/\s+/)[0];
 
   return (
     <div className="overview">
@@ -125,7 +134,12 @@ export function Overview({
           ) : (
             <div className="compact-list">
               {upcoming.slice(0, 4).map((task) => (
-                <CompactTask key={task.id} task={task} settings={overdueSettings} />
+                <CompactTask
+                  key={task.id}
+                  task={task}
+                  settings={overdueSettings}
+                  profile={profile}
+                />
               ))}
             </div>
           )}
@@ -142,6 +156,7 @@ export function Overview({
                 <CompactLesson
                   key={lesson.id}
                   lesson={lesson}
+                  profile={profile}
                   onOpenClass={onOpenClass}
                 />
               ))}
@@ -164,7 +179,12 @@ export function Overview({
         ) : (
           <div className="message-list">
             {dashboard.messages.slice(0, 3).map((message) => (
-              <MessageRow key={message.id} message={message} />
+              <MessageRow
+                key={message.id}
+                message={message}
+                profile={profile}
+                user={dashboard.user}
+              />
             ))}
           </div>
         )}
@@ -228,17 +248,25 @@ function Card({
 function CompactTask({
   task,
   settings,
+  profile,
 }: {
   task: AssessmentTask;
   settings: OverdueSettings;
+  profile: LocalProfile;
 }) {
   const overdue = taskIsOverdue(task, settings);
   return (
     <div className="task-compact">
-      <span className="task-dot" style={{ background: classTint(task.className) }} />
+      <span className="task-dot" style={{ background: taskTint(profile, task) }} />
       <div className="task-compact-copy">
         <strong>{task.name}</strong>
-        <small>{task.className || "Assessment"}</small>
+        <small>
+          {(() => {
+            const icon = classIconFor(profile, task.className, task.classCode);
+            return icon ? <span className="class-icon">{icon}</span> : null;
+          })()}
+          {classNameFor(profile, task.className, task.classCode) || "Assessment"}
+        </small>
       </div>
       <span className={`task-time ${overdue ? "danger" : ""}`}>
         {formatDueLabel(parseDaymapDate(task.dueDate))}
@@ -249,30 +277,41 @@ function CompactTask({
 
 function CompactLesson({
   lesson,
+  profile,
   onOpenClass,
 }: {
   lesson: DiaryItem;
+  profile: LocalProfile;
   onOpenClass?: (target: ClassTarget) => void;
 }) {
   const status = attendanceStatusForLesson(lesson);
   const attendance = attendanceLabel(status);
   const canOpenClass = Boolean(onOpenClass) && lesson.type === 2;
+  const displayTitle = classNameFor(profile, lesson.title) || lesson.title;
+  const icon = classIconFor(profile, lesson.title);
   return (
     <div className="lesson-compact">
       <div className="lesson-compact-top">
-        <span className="lesson-stripe" style={{ background: classTint(lesson.title) }} />
+        <span
+          className="lesson-stripe"
+          style={{ background: classTintFor(profile, lesson.title) }}
+        />
         {canOpenClass ? (
           <button
             type="button"
             className="lesson-title-button"
-            title={`Open ${lesson.title}`}
+            title={`Open ${displayTitle}`}
             onClick={() => onOpenClass?.({ eventId: lesson.id, className: lesson.title })}
           >
-            <strong>{lesson.title}</strong>
+            {icon && <span className="class-icon">{icon}</span>}
+            <strong>{displayTitle}</strong>
             <Icon name="right" size={12} />
           </button>
         ) : (
-          <strong>{lesson.title}</strong>
+          <strong>
+            {icon && <span className="class-icon">{icon}</span>}
+            {displayTitle}
+          </strong>
         )}
         {attendance && (
           <span
@@ -293,14 +332,22 @@ function CompactLesson({
   );
 }
 
-function MessageRow({ message }: { message: DaymapMessage }) {
+function MessageRow({
+  message,
+  profile,
+  user,
+}: {
+  message: DaymapMessage;
+  profile: LocalProfile;
+  user: Dashboard["user"];
+}) {
   const subject = decodeHtmlEntities(message.subject);
   return (
     <div className="message-row">
       <span className={`unread-dot ${message.read ? "read" : ""}`} />
       <div className="message-copy">
         <div className="message-meta">
-          <span>{message.senderName || "Daymap"}</span>
+          <SenderLabel name={message.senderName} profile={profile} user={user} />
           <span>
             {message.hasAttachments && <Icon name="link" size={12} />}
             {formatRelativeShort(parseDaymapDate(message.sentOn))}

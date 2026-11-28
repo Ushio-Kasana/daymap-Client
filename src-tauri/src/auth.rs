@@ -468,6 +468,14 @@ pub async fn load_message_recipients(
         Ok(mut people) => {
             // Thread participants can include parents; they are not shown here.
             cache::retain_visible(&mut people);
+            // An empty live result usually means the school's thread payload
+            // doesn't carry recipient objects. Show what the last mailbox sync
+            // recorded instead of an empty People list.
+            if keep_contacts && people.is_empty() {
+                people = cache::thread_people(&app, &user, message_id);
+                cache::retain_visible(&mut people);
+            }
+            cache::enrich_roles(&app, &user, &mut people);
             if keep_contacts && !people.is_empty() {
                 let _ = cache::record_thread_people(&app, &user, message_id, &people);
             }
@@ -480,6 +488,7 @@ pub async fn load_message_recipients(
                 Vec::new()
             };
             cache::retain_visible(&mut people);
+            cache::enrich_roles(&app, &user, &mut people);
             if people.is_empty() {
                 Err(error)
             } else {
