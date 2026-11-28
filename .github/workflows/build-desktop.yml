@@ -233,7 +233,8 @@ jobs:
       # signed with a throwaway key so it still installs on a test phone; add
       # ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS
       # and ANDROID_KEY_PASSWORD to sign with the real release key instead.
-      # v1 and v2 signatures keep it installable on older Android releases.
+      # apksigner emits the v2 and v3 schemes at minSdk 24 (Android 7.0 reads v2),
+      # and v1 as well if the minimum is ever lowered below it.
       - name: Sign the APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

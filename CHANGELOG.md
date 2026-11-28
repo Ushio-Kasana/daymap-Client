@@ -61,8 +61,8 @@ All notable changes to Daymap Client are documented here. The format follows
   phone one.
 - **Phone builds come from the build workflow.** A manual run now also produces one universal
   Android APK — `minSdkVersion` 24 (Android 7.0), `targetSdkVersion` 37, and arm64, armv7 and
-  x86_64 code in one file, signed with the v1, v2 and v3 schemes so older installers accept it
-  — and an unsigned iOS IPA with a 15.0 deployment target. Both are uploaded as workflow
+  x86_64 code in one file, signed with the v2 and v3 APK signature schemes — and an unsigned
+  iOS IPA with a 15.0 deployment target. Both are uploaded as workflow
   artifacts on every run and attached to the release when a tag is given; the APK falls back
   to a throwaway signing key when no keystore secrets are configured.
 

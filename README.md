@@ -225,7 +225,8 @@ wrapper script. Release APKs come out unsigned, so run `zipalign -f 4` and then
 
 The build workflow produces both phone builds too: one universal Android APK (arm64, armv7 and
 x86_64 code in one file, `minSdkVersion` 24 — Android 7.0 — and `targetSdkVersion` 37 from
-`tauri.conf.json`, signed with the v1, v2 and v3 schemes so older installers accept it) and an
+`tauri.conf.json`, signed with the v2 and v3 APK signature schemes, which Android 7.0 already
+reads) and an
 unsigned iOS IPA with a 15.0 deployment target. They are uploaded as workflow artifacts on
 every run and attached to the release when `release_tag` is set. Without the
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
