@@ -344,6 +344,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: phone-builds
+          pattern: "{android-apk,ios-ipa}"
           merge-multiple: true
 
       - name: Upload to the release
@@ -352,4 +353,10 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           GH_REPO: ${{ github.repository }}
         # No checkout in this job, so gh needs the repository named explicitly.
-        run: gh release upload "$RELEASE_TAG" phone-builds/* --repo "$GH_REPO" --clobber
+        # Only the two phone files are named, because the artifact download also brings
+        # directories such as Daymap.app that gh cannot upload as a release asset.
+        shell: bash
+        run: |
+          files=(phone-builds/*.apk phone-builds/*.ipa)
+          ls -l "${files[@]}"
+          gh release upload "$RELEASE_TAG" "${files[@]}" --repo "$GH_REPO" --clobber
