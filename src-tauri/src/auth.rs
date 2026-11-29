@@ -22,7 +22,10 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
 use url::Url;
 
 const AUTH_WINDOW_LABEL: &str = "daymap-auth";
+// Android keeps its session in the app's data folder, not in a keychain.
+#[cfg(not(target_os = "android"))]
 const KEYRING_SERVICE: &str = "com.daymap.client.tauri";
+#[cfg(not(target_os = "android"))]
 const KEYRING_ACCOUNT: &str = "session";
 const AUTH_SUCCESS_EVENT: &str = "auth-success";
 const AUTH_ERROR_EVENT: &str = "auth-error";
@@ -193,30 +196,31 @@ pub async fn open_auth_window(app: AppHandle, state: State<'_, AppState>) -> Res
             .center();
     }
     // `on_navigation` is a desktop-only callback: Tauri does not implement it on
-    // Android or iOS. On a phone the school's redirect page therefore simply
-    // loads, sits on its own "Loading…" screen, and the app never sees the
-    // sign-in code. Two things fix that, both mobile-only:
+    // Android or iOS. A phone gets `on_page_load` instead, which wry calls from
+    // Android's `onPageStarted` and iOS's `didStartProvisionalNavigation`. That
+    // hands over the address as the navigation begins, before the redirect page
+    // has run its own scripts or painted its "Loading…" screen, so the code is
+    // read from the URL itself and the window is closed straight away.
     //
-    //   1. a document-start script that stops the redirect page loading and
-    //      leaves the address with the code in it where it landed, and
-    //   2. a watcher that reads the window's address and finishes sign-in the
-    //      moment it sees that address.
-    //
-    // Together they do what `on_navigation` does on a computer.
+    // A document-start script used to stop the redirect page loading instead,
+    // but on Android initialisation scripts for remote URLs are only attached at
+    // `onPageStarted` (they are not guaranteed to run before the page's own
+    // scripts), and a page stopped that early can leave the address the app polls
+    // still pointing at the previous page.
     #[cfg(mobile)]
     {
-        builder = builder.initialization_script(
-            r#"(() => {
-  const pin = () => {
-    const href = location.href;
-    if (href.indexOf('code=') < 0 && href.indexOf('error=') < 0) return;
-    try { window.stop(); } catch (_) {}
-  };
-  pin();
-  document.addEventListener('DOMContentLoaded', pin);
-  window.addEventListener('load', pin);
-})();"#,
-        );
+        let page_app = app.clone();
+        builder = builder.on_page_load(move |_window, payload| {
+            log_auth_page(payload.url());
+            let Some(callback) = parse_callback(payload.url()) else {
+                return;
+            };
+            // This runs on the webview's UI thread. Finishing sign-in closes the
+            // window and exchanges the code, so it moves to the async runtime
+            // rather than blocking the page load.
+            let page_app = page_app.clone();
+            tauri::async_runtime::spawn(async move { handle_callback(page_app, callback) });
+        });
     }
 
     let window = builder
@@ -871,9 +875,21 @@ pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|error| format!("Couldn't open the link: {error}"))
 }
 
-/// Mobile only: polls the sign-in webview's address until it lands on the
-/// school's redirect, then takes the code out of it. This is the phone's
-/// replacement for `on_navigation`, which Tauri leaves unimplemented there.
+/// Mobile only: prints which page the sign-in window reached, without the query
+/// or fragment, so a report from a phone can say where the school's flow stopped
+/// while the sign-in code itself never reaches a log.
+#[cfg(mobile)]
+fn log_auth_page(url: &Url) {
+    let mut safe = url.clone();
+    safe.set_query(None);
+    safe.set_fragment(None);
+    eprintln!("Daymap sign-in page: {safe}");
+}
+
+/// Mobile only: a second look at the sign-in webview's address, for a redirect
+/// that only changes the fragment and so raises no page-load event. The
+/// page-load handler in `open_auth_window` is what normally finishes sign-in;
+/// this poll is the safety net behind it.
 #[cfg(mobile)]
 fn watch_auth_window(app: AppHandle, window: tauri::WebviewWindow) {
     tauri::async_runtime::spawn(async move {
@@ -1424,11 +1440,13 @@ pub fn set_touch_id_enabled(app: AppHandle, enabled: bool) -> Result<(), String>
         .map_err(|error| format!("Couldn't save the Touch ID setting: {error}"))
 }
 
+#[cfg(not(target_os = "android"))]
 fn keyring_entry() -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
         .map_err(|error| format!("Couldn't access the OS keychain: {error}"))
 }
 
+#[cfg(not(target_os = "android"))]
 fn save_session(session: &StoredSession) -> Result<(), String> {
     let data = serde_json::to_string(session)
         .map_err(|_| "Couldn't encode the Daymap session.".to_string())?;
@@ -1437,6 +1455,7 @@ fn save_session(session: &StoredSession) -> Result<(), String> {
         .map_err(|error| format!("Couldn't save the Daymap session: {error}"))
 }
 
+#[cfg(not(target_os = "android"))]
 fn load_session() -> Option<StoredSession> {
     let entry = match keyring_entry() {
         Ok(entry) => entry,
@@ -1456,8 +1475,81 @@ fn load_session() -> Option<StoredSession> {
     serde_json::from_str(&data).ok()
 }
 
+#[cfg(not(target_os = "android"))]
 fn delete_session() {
     if let Ok(entry) = keyring_entry() {
         let _ = entry.delete_credential();
+    }
+}
+
+// Android has no OS keychain `keyring` can use: its Android support is an
+// in-memory mock, so a session written there disappeared with the process and
+// every launch asked for the school code again. The session is kept in the
+// app's own data folder instead, which is private to the app on a phone.
+#[cfg(target_os = "android")]
+static SESSION_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Record where an Android build keeps its session. Called once, from setup,
+/// before anything can sign in or restore.
+#[cfg(target_os = "android")]
+pub fn init_session_storage(app: &AppHandle) {
+    let Ok(directory) = app.path().app_data_dir() else {
+        return;
+    };
+    if fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let _ = SESSION_PATH.set(directory.join("session.json"));
+}
+
+#[cfg(target_os = "android")]
+fn session_file() -> Result<&'static PathBuf, String> {
+    SESSION_PATH
+        .get()
+        .ok_or_else(|| "Couldn't find Daymap's data folder.".to_string())
+}
+
+#[cfg(target_os = "android")]
+fn save_session(session: &StoredSession) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    let data = serde_json::to_string(session)
+        .map_err(|_| "Couldn't encode the Daymap session.".to_string())?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(session_file()?)
+        .map_err(|error| format!("Couldn't save the Daymap session: {error}"))?;
+    file.write_all(data.as_bytes())
+        .map_err(|error| format!("Couldn't save the Daymap session: {error}"))
+}
+
+#[cfg(target_os = "android")]
+fn load_session() -> Option<StoredSession> {
+    let path = match session_file() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("{error}");
+            return None;
+        }
+    };
+    let data = match fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            eprintln!("Couldn't read the Daymap session: {error}");
+            return None;
+        }
+    };
+    serde_json::from_str(&data).ok()
+}
+
+#[cfg(target_os = "android")]
+fn delete_session() {
+    if let Ok(path) = session_file() {
+        let _ = fs::remove_file(path);
     }
 }

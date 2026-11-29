@@ -6,6 +6,60 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
+> **The Android build may not work.** It installs, opens and signs in, and the two fixes below
+> are the latest attempt at making it behave, but Android is the least tested build Daymap has
+> and those fixes could not be checked on a device. Treat it as something to try rather than a
+> supported app.
+
+### Added
+
+- **Two devices can be paired with a code, and the setup then follows them.** Settings has a
+  **Paired devices** card: one device shows six digits for two minutes while the other types
+  them under **Enter a code**. The code is matched by hash and only links the two devices that
+  agree on it; each pair is remembered with its own secret, and **Unlink** forgets one. While
+  both apps are open on the same Wi-Fi they keep the newest local configuration on both — the
+  display name and picture, themes, colours, class and teacher names, muted classes and tasks
+  marked not overdue. Renaming a teacher on a computer shows up on the phone a few seconds
+  later; opening an app that has not synced cannot overwrite a change made later on the other
+  device, and a device signed into a different Daymap account is ignored. Nothing from Daymap
+  itself is sent. The card also has **Sync now**, which asks the other device for its newest
+  configuration straight away instead of waiting for the next announcement. **Send
+  configuration** and **Receive configuration** stay as a one-off transfer when the two devices
+  are not paired.
+
+### Fixed
+
+- **An Android build remembers the Daymap session.** The storage library Daymap uses for the
+  saved session has no Android backend, so on a phone it quietly kept the session in memory
+  and every launch started over at the school code. Android now writes the session to a file
+  in the app's own private data folder with owner-only permissions, reads it back on launch and
+  deletes it when you sign out. This was the longest-standing gap in the Android build.
+- **Pairs and syncs are heard on Android.** Android's Wi-Fi stack drops broadcast packets an
+  app has not asked for, and both pairing and the configuration sync find each other by
+  broadcasting, so a phone could announce itself but never hear the other device. The app now
+  holds a Wi-Fi multicast lock for as long as it runs, which is what Android requires before
+  those packets are delivered. If the lock cannot be taken the app carries on exactly as
+  before rather than failing.
+- **The window is filled at every text size.** The interface scale in Appearance is a zoom on the
+  root element, and WebKit lays viewport units out before that zoom is applied. The app chrome
+  was sized with `100vh`, so at Small text it stopped about 6% above the bottom edge and left a
+  bare strip under the sidebar and the page. The shell, the sign-in page and the boot screen now
+  take their height as a percentage of the root, which follows the zoom, so the window is filled
+  at Small, Medium, Large and Extra large.
+- **Signing in on a phone now finishes.** A phone has no navigation callback, so the sign-in
+  window used to load the school's redirect page and sit there. Daymap now watches the
+  window's page loads instead, which a phone does report: the redirect's address is read the
+  moment the navigation starts, before that page paints its own "Loading…" screen, and the
+  window closes as soon as the code is taken out of it. The document-start script that used
+  to stop the redirect page loading is gone — on Android such a script is only attached once
+  the navigation has already started, and a page stopped that early can leave the address
+  the app polls still pointing at the page before it. The address poll stays as a fallback
+  for a redirect that only changes the fragment.
+- **The update banner clears the status bar on a phone.** The phone layout has no top bar, so the
+  banner is the first thing in the column, and it had no status-bar padding of its own: its
+  heading and symbol were drawn underneath the clock, which made a correctly found update look
+  like a strip that had been cut off the top of the screen.
+
 ## [0.2.1] - 2026-11-29
 
 ### Added

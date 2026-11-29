@@ -9,6 +9,13 @@ import type {
   Section,
 } from "../types";
 import { errorText, invoke, isTauri, listen } from "../api";
+import { buildConfigDocument, configSignature, parseConfig } from "../configShare";
+import {
+  loadSyncRevision,
+  saveSyncRevision,
+  setSyncDocument,
+  type ReceivedDocument,
+} from "../pairing";
 import { schoolLabel, taskIsOverdue, updatedLabel } from "../dates";
 import {
   loadAlertedVersion,
@@ -181,6 +188,84 @@ export function AppShell({
     },
     [user, demo],
   );
+
+  // Pairing keeps this configuration in step with a linked device. The revision
+  // is the moment of the last change made here, so the other device can tell
+  // which side is newer: simply opening the app keeps the old revision, which
+  // is why a restart cannot overwrite a change made later on the other device.
+  // A signed-in account almost always has a key; the fallback keeps syncing
+  // possible on an account that Daymap describes without one, since both
+  // devices fall back to the same name.
+  const syncAccount = demo ? "" : (profileKey(user) ?? "local-profile");
+  const syncState = useRef({ account: "", signature: "", revision: 0 });
+
+  useEffect(() => {
+    if (!isTauri() || !syncAccount) return;
+    const signature = configSignature(localProfile, overdueSettings);
+    const previous = syncState.current;
+    const first = previous.account !== syncAccount;
+    if (!first && previous.signature === signature) return;
+
+    const stored = first ? loadSyncRevision(syncAccount) : 0;
+    const revision = first
+      ? stored > 0
+        ? stored
+        : Date.now()
+      : Math.max(Date.now(), previous.revision + 1);
+    syncState.current = { account: syncAccount, signature, revision };
+    saveSyncRevision(syncAccount, revision);
+
+    // A teacher's name arrives one keystroke at a time, so the announcement
+    // waits for a moment of quiet instead of sending every letter.
+    const timer = window.setTimeout(() => {
+      void setSyncDocument(
+        syncAccount,
+        buildConfigDocument(localProfile, overdueSettings),
+        revision,
+      ).catch(() => {
+        // Not being able to announce right now only delays the change.
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [localProfile, overdueSettings, syncAccount]);
+
+  // A configuration arriving from the paired device replaces the local one
+  // without asking: that is what pairing means. It is recorded in `syncState`
+  // first so the effect above sees it as already sent and does not echo it
+  // straight back.
+  useEffect(() => {
+    if (!isTauri() || demo) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void listen<ReceivedDocument>("pair-config-received", (event) => {
+      if (disposed) return;
+      const received = event.payload;
+      if (!syncAccount || received.account !== syncAccount) return;
+      try {
+        const contents = parseConfig(received.document);
+        syncState.current = {
+          account: syncAccount,
+          signature: configSignature(
+            contents.profile,
+            contents.settings ?? overdueSettings,
+          ),
+          revision: received.updatedAt,
+        };
+        saveSyncRevision(syncAccount, received.updatedAt);
+        changeLocalProfile(contents.profile);
+        if (contents.settings) changeOverdueSettings(contents.settings);
+      } catch {
+        // An unreadable configuration is ignored rather than applied empty.
+      }
+    }).then((off) => {
+      if (disposed) off();
+      else unlisten = off;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [syncAccount, demo, overdueSettings, changeLocalProfile, changeOverdueSettings]);
 
   // The gradient the current theme paints, if any. Resolved once so the canvas
   // layer and the surface colours derived from it cannot disagree.

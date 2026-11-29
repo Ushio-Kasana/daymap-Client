@@ -159,7 +159,7 @@ pub fn share_cancel(app: AppHandle) {
 /// well; without it a configuration sent from a phone was never found on the
 /// other device even though the straight order worked.
 #[cfg(unix)]
-fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
+pub(crate) fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
     use std::net::Ipv4Addr;
 
     let mut targets = vec![Ipv4Addr::BROADCAST];
@@ -203,7 +203,7 @@ fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
 
 /// Windows accepts the limited broadcast, so there is nothing extra to send.
 #[cfg(not(unix))]
-fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
+pub(crate) fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
     vec![std::net::Ipv4Addr::BROADCAST]
 }
 

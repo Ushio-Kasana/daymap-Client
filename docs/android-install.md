@@ -1,5 +1,10 @@
 # Installing Daymap on Android
 
+> **The Android build may not work.** It installs, opens and signs in, but it is the least
+> tested build Daymap has and some things still do not behave the way they do on a desktop or
+> an iPhone. Treat it as something to try rather than a supported app, and keep the iPhone or
+> desktop build as your everyday one.
+
 The Android build is `Daymap_<version>_android.apk` on the
 [latest release](https://github.com/Ushio-Kasana/daymap-Client/releases/latest) page. It is one
 universal file (arm64, armv7 and x86_64 code in one APK), needs Android 7.0 or newer, and is
@@ -44,6 +49,7 @@ Useful when the download keeps failing on the phone, or when you are testing sev
 - Builds from GitHub Actions are signed with a throwaway key unless the repository has Android
   signing secrets, so an APK from the release page cannot be installed over one you built
   locally with your own keystore (and the other way around) without uninstalling first.
-- The app keeps your Daymap session up to the point Android stops it; unlike the desktop
-  builds, the session is not remembered across restarts because there is no Android keyring
-  backend.
+- The app keeps your Daymap session in its own private data folder, because Android has no
+  keychain that Daymap's storage library can use. It is remembered across restarts, and
+  signing out removes it, but it is not protected the way a keychain entry is: anything with
+  access to that app's private folder could read it.

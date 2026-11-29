@@ -36,7 +36,9 @@ Each button opens the latest release. Pick the file for your platform:
 
 The iPhone and Android builds are early. They are built from this source and sideloaded for
 testing, so they are not behind the download buttons or in the published installers yet; see
-[Phone builds](#phone-builds) for how they are built.
+[Phone builds](#phone-builds) for how they are built. **The Android build may not work**: it
+installs, opens and signs in, but it is the least tested build Daymap has and parts of it still
+do not behave the way they do on a desktop or an iPhone.
 
 ## Release notes
 
@@ -291,8 +293,11 @@ offer.
   password as the system fallback. The switch in Settings is named after that biometric and
   turns this off; it is on by default. Without biometrics, the normal keychain prompt is used.
   This is an app-level unlock; the keychain still protects the saved tokens.
-- On iOS the session is stored in the iOS keychain. `keyring` has no Android backend, so an
-  Android build signs in normally but cannot remember the session between launches.
+- On iOS the session is stored in the iOS keychain. Android has no keychain `keyring` can
+  use, so an Android build keeps the session in a file inside the app's own private data
+  folder (mode 0600). It survives a restart and is removed when you sign out, but it is not
+  protected the way a keychain entry is: anything that can read that app's private data can
+  read it.
 - **Share configuration** talks only to the other device on the same network; nothing is sent
   to Daymap or to any server. macOS and iOS ask for local-network permission the first time,
   and macOS 15 and later list the app under System Settings → Privacy & Security → Local
@@ -387,8 +392,11 @@ Not verified here:
 - Linux Secret Service availability at runtime.
 - Anything on a phone: Face ID, the local-network permission prompt and a broadcast between
   two devices, the update prompt, the Liquid Glass tab bar and the landscape layout.
-- Android session persistence: with no keyring backend the build signs in but does not
-  remember the session after quitting.
+- Android beyond *it installs and opens*: a Samsung test still did not behave correctly, so
+  the session store and the Wi-Fi multicast lock described above were built without a device
+  to confirm them. Sign-in, remembering the session, and pairing or syncing with another
+  device remain unverified on Android, as does the launcher icon, the tab bar and the phone
+  layout.
 - An end-to-end upgrade through the in-app updater on the current release series. The native
   download, progress, DMG mount and quit flow was exercised with a local test build against
   v0.1.2; later upgrades have not been re-run here.

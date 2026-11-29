@@ -54,7 +54,10 @@ function cleanSettings(value: unknown): OverdueSettings | null {
   return { mutedClasses, notOverdueTaskIds };
 }
 
-function document(profile: LocalProfile, settings?: OverdueSettings): string {
+export function buildConfigDocument(
+  profile: LocalProfile,
+  settings?: OverdueSettings,
+): string {
   const cleaned = settings ? cleanSettings(settings) : null;
   const body: ConfigDocument = {
     format: FORMAT,
@@ -64,6 +67,19 @@ function document(profile: LocalProfile, settings?: OverdueSettings): string {
     ...(cleaned ? { settings: cleaned } : {}),
   };
   return JSON.stringify(body, null, 2);
+}
+
+/// What a configuration holds, ignoring the moment it was built. Two devices
+/// compare this to decide whether an arriving configuration would actually
+/// change anything, so an unchanged copy does not bounce back and forth.
+export function configSignature(
+  profile: LocalProfile,
+  settings?: OverdueSettings | null,
+): string {
+  return JSON.stringify({
+    profile: sanitizeLocalProfile(profile),
+    settings: settings ? cleanSettings(settings) : null,
+  });
 }
 
 /// Read a configuration from a file or from another device. Anything that isn't
@@ -106,7 +122,7 @@ export async function exportConfig(
     .slice(0, 19)
     .replace(/[:T]/g, "-");
   return invoke<string>("export_config_file", {
-    contents: document(profile, settings),
+    contents: buildConfigDocument(profile, settings),
     fileName: `daymap-config-${stamp}.json`,
   });
 }
@@ -118,7 +134,7 @@ export async function sendConfig(
   settings?: OverdueSettings,
 ): Promise<string> {
   return invoke<string>("share_send_config", {
-    payload: document(profile, settings),
+    payload: buildConfigDocument(profile, settings),
   });
 }
 

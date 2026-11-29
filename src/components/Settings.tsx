@@ -14,6 +14,17 @@ import {
   sendConfig,
   type ReceivedConfig,
 } from "../configShare";
+import {
+  beginPairing,
+  cancelPairing,
+  forgetPair,
+  joinPairing,
+  nudgeSync,
+  pairStatus,
+  type PairedDevice,
+  type PairSession,
+  type PairStatus,
+} from "../pairing";
 import { displayName, schoolLabel } from "../dates";
 import { Icon, type IconName } from "../icons";
 import {
@@ -126,6 +137,16 @@ function configContents(contents: Omit<ReceivedConfig, "from">): string {
     : "It carries no names, colours or overdue rules.";
 }
 
+/// When the two devices last exchanged a configuration, in words.
+function syncLabel(at: number): string {
+  const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(at).toLocaleDateString();
+}
+
 const START_PAGES: Array<{ id: Section; label: string }> = [
   ...MAIN_SECTIONS.map((id) => ({ id, label: SECTION_META[id].label })),
   { id: "appearance", label: "Appearance" },
@@ -206,6 +227,14 @@ export function Settings({
   const [shareError, setShareError] = useState<string | null>(null);
   const [incoming, setIncoming] = useState<ReceivedConfig | null>(null);
   const importInput = useRef<HTMLInputElement>(null);
+  const [pairedDevices, setPairedDevices] = useState<PairedDevice[]>([]);
+  const [thisDeviceName, setThisDeviceName] = useState("this device");
+  const [pairSession, setPairSession] = useState<PairSession | null>(null);
+  const [pairEntryOpen, setPairEntryOpen] = useState(false);
+  const [pairCodeInput, setPairCodeInput] = useState("");
+  const [pairBusy, setPairBusy] = useState<"host" | "join" | null>(null);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [pairNotice, setPairNotice] = useState<string | null>(null);
   const appearance = mode === "appearance";
   const narrow = useNarrowScreen();
   const backgroundActive = Boolean(
@@ -581,6 +610,70 @@ export function Settings({
     };
   }, [showSharing]);
 
+  // Pairing: the list of linked devices and the code handshake. The list is
+  // refreshed whenever the backend reports a link, an unlink or a sync.
+  useEffect(() => {
+    if (!showSharing) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const refresh = () => {
+      void pairStatus()
+        .then((status) => {
+          if (disposed) return;
+          setPairedDevices(status.pairs);
+          setThisDeviceName(status.deviceName);
+        })
+        .catch(() => {
+          // The list simply stays as it was.
+        });
+    };
+    refresh();
+    void (async () => {
+      const offCompleted = await listen<PairedDevice>("pair-completed", (event) => {
+        if (disposed) return;
+        setPairSession(null);
+        setPairBusy(null);
+        setPairError(null);
+        setPairNotice(
+          `Paired with ${event.payload.name}. Changes now follow between the two devices.`,
+        );
+        refresh();
+      });
+      const offFailed = await listen<string>("pair-failed", (event) => {
+        if (disposed) return;
+        setPairSession(null);
+        setPairBusy(null);
+        setPairError(event.payload);
+      });
+      const offEnded = await listen("pair-session-ended", () => {
+        if (disposed) return;
+        setPairSession(null);
+        setPairBusy((busy) => (busy === "host" ? null : busy));
+      });
+      const offChanged = await listen<PairStatus>("pair-changed", (event) => {
+        if (disposed) return;
+        setPairedDevices(event.payload.pairs);
+        // Something arrived, so an earlier problem is no longer current.
+        setPairError(null);
+      });
+      const offSyncFailed = await listen<string>("pair-sync-failed", (event) => {
+        if (disposed) return;
+        setPairError(event.payload);
+      });
+      unlisteners.push(
+        offCompleted,
+        offFailed,
+        offEnded,
+        offChanged,
+        offSyncFailed,
+      );
+    })();
+    return () => {
+      disposed = true;
+      for (const off of unlisteners) off();
+    };
+  }, [showSharing]);
+
   useEffect(() => {
     if (!showTouchId) return;
     let cancelled = false;
@@ -677,6 +770,62 @@ export function Settings({
     void cancelShare().catch(() => {});
     setShareBusy(null);
     setShareStatus(null);
+  };
+
+  const showPairingCode = async () => {
+    if (pairBusy) return;
+    setPairBusy("host");
+    setPairError(null);
+    setPairNotice(null);
+    try {
+      setPairSession(await beginPairing());
+      setPairBusy(null);
+    } catch (cause) {
+      setPairError(errorText(cause));
+      setPairBusy(null);
+    }
+  };
+
+  const stopPairingCode = () => {
+    void cancelPairing().catch(() => {});
+    setPairSession(null);
+    setPairBusy(null);
+  };
+
+  const submitPairCode = async () => {
+    if (pairBusy) return;
+    setPairBusy("join");
+    setPairError(null);
+    setPairNotice(null);
+    try {
+      await joinPairing(pairCodeInput);
+      setPairCodeInput("");
+      setPairEntryOpen(false);
+    } catch (cause) {
+      setPairError(errorText(cause));
+    } finally {
+      setPairBusy(null);
+    }
+  };
+
+  const syncPairingNow = async () => {
+    setPairError(null);
+    setPairNotice("Announcing this device's newest configuration…");
+    try {
+      await nudgeSync();
+      const status = await pairStatus();
+      setPairedDevices(status.pairs);
+    } catch (cause) {
+      setPairError(errorText(cause));
+    }
+  };
+
+  const unlinkDevice = (device: PairedDevice) => {
+    setPairError(null);
+    setPairNotice(null);
+    void forgetPair(device.id)
+      .then((status) => setPairedDevices(status.pairs))
+      .catch((cause) => setPairError(errorText(cause)));
   };
 
   const applyIncoming = () => {
@@ -2403,7 +2552,154 @@ export function Settings({
       {showSharing && (
         <section className="settings-card">
           <div className="settings-card-title">
-            <span>Share configuration</span>
+            <span>Paired devices</span>
+          </div>
+          <p className="settings-copy">
+            Pair this {thisDeviceName} with another device running Daymap on the same Wi-Fi.
+            Once two devices are paired, a teacher or class you rename, a colour, theme or
+            overdue rule you change on one of them appears on the other whenever both apps
+            are open. Nothing from Daymap itself is sent.
+          </p>
+          {pairedDevices.length > 0 && (
+            <div className="pair-list">
+              {pairedDevices.map((device) => (
+                <div className="pair-device" key={device.id}>
+                  <div className="pair-device-copy">
+                    <strong>{device.name}</strong>
+                    <span>
+                      {device.lastSync
+                        ? `Last synced ${syncLabel(device.lastSync)}.`
+                        : "Paired. Changes follow once both apps are open."}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => unlinkDevice(device)}
+                  >
+                    <Icon name="close" size={14} />
+                    <span>Unlink</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {pairSession ? (
+            <div className="pair-code">
+              <span className="pair-code-label">
+                On the other device: Settings → Paired devices → Enter a code, then type
+              </span>
+              <strong className="pair-code-digits">{pairSession.code}</strong>
+              <span className="pair-code-note">
+                The code stops working after two minutes, and both devices must be on this
+                Wi-Fi.
+              </span>
+              <button type="button" className="secondary-button" onClick={stopPairingCode}>
+                <Icon name="close" size={14} />
+                <span>Cancel</span>
+              </button>
+            </div>
+          ) : pairEntryOpen ? (
+            <div className="pair-entry">
+              <input
+                value={pairCodeInput}
+                onChange={(event) =>
+                  setPairCodeInput(event.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="6-digit code"
+                aria-label="Pairing code"
+              />
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => void submitPairCode()}
+                disabled={pairCodeInput.length !== 6 || pairBusy === "join"}
+              >
+                {pairBusy === "join" ? (
+                  <span className="spinner" />
+                ) : (
+                  <Icon name="link" size={14} />
+                )}
+                <span>Pair</span>
+              </button>
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => {
+                  setPairEntryOpen(false);
+                  setPairCodeInput("");
+                  setPairError(null);
+                }}
+              >
+                <span>Cancel</span>
+              </button>
+            </div>
+          ) : (
+            <div className="settings-row">
+              <div>
+                <strong>
+                  {pairedDevices.length > 0 ? "Pair another device" : "Pair with a code"}
+                </strong>
+                <span>One device shows six digits, the other one types them in.</span>
+              </div>
+              <div className="pair-actions">
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => void showPairingCode()}
+                  disabled={pairBusy !== null}
+                >
+                  <Icon name="sparkles" size={14} />
+                  <span>{pairBusy === "host" ? "Preparing…" : "Show a code"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    setPairEntryOpen(true);
+                    setPairError(null);
+                    setPairNotice(null);
+                  }}
+                  disabled={pairBusy !== null}
+                >
+                  <Icon name="link" size={14} />
+                  <span>Enter a code</span>
+                </button>
+                {pairedDevices.length > 0 && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => void syncPairingNow()}
+                    disabled={pairBusy !== null}
+                  >
+                    <Icon name="refresh" size={14} />
+                    <span>Sync now</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {pairNotice && (
+            <p className="settings-note">
+              <Icon name="info" size={13} />
+              <span>{pairNotice}</span>
+            </p>
+          )}
+          {pairError && (
+            <p className="settings-update-error" role="alert">
+              {pairError}
+            </p>
+          )}
+        </section>
+      )}
+
+      {showSharing && (
+        <section className="settings-card">
+          <div className="settings-card-title">
+            <span>Send once or use a file</span>
           </div>
           <p className="settings-copy">
             Send the theme, colours, class and teacher names, display name and picture from

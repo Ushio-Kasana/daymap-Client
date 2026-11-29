@@ -1,3 +1,4 @@
+mod android_net;
 mod api;
 mod assignments;
 mod auth;
@@ -6,6 +7,7 @@ mod classes;
 mod messages;
 mod models;
 mod overdue;
+mod pair;
 mod prefetch;
 mod prefs;
 mod retry;
@@ -26,6 +28,9 @@ use auth::{
     touch_id_enabled, upload_message_attachment, AppState,
 };
 use overdue::{load_overdue_settings, save_overdue_settings};
+use pair::{
+    pair_begin, pair_cancel, pair_forget, pair_join, pair_status, sync_nudge, sync_set_document,
+};
 use prefetch::{prefetch_timetable, refresh_all};
 use prefs::{host_arch, load_cache_settings, save_cache_settings};
 use share::{export_config_file, share_cancel, share_receive_config, share_send_config};
@@ -38,6 +43,18 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_glass_tabbar::init())
         .manage(AppState::new())
+        // Pairing and the configuration sync keep running in the background
+        // for as long as the app does; nothing is announced until a device is
+        // paired, and stopping when the app closes is the point.
+        .setup(|app| {
+            // A phone keeps its session in the app's data folder rather than a
+            // keychain, so it has to know where that is before anything reads
+            // or writes one.
+            #[cfg(target_os = "android")]
+            auth::init_session_storage(app.handle());
+            pair::start(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             begin_sign_in,
             open_auth_window,
@@ -81,6 +98,13 @@ pub fn run() {
             share_receive_config,
             share_cancel,
             export_config_file,
+            pair_status,
+            pair_begin,
+            pair_join,
+            pair_cancel,
+            pair_forget,
+            sync_set_document,
+            sync_nudge,
             prefetch_timetable,
             refresh_all,
             quit_app

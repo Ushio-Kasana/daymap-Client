@@ -54,6 +54,14 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Android's Wi-Fi stack withholds broadcast and multicast packets from an app
+# that does not hold a Wi-Fi multicast lock, and pairing plus the configuration
+# sync are both heard that way. tao already initialises the JNI context Tauri
+# runs in, so the lock is taken through it directly.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
 # LocalAuthentication is the same framework on macOS and iOS, so the biometric
 # unlock is built for both; the iPhone just shows a Face ID prompt instead.
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
