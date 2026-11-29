@@ -36,9 +36,10 @@ Each button opens the latest release. Pick the file for your platform:
 
 The iPhone and Android builds are early. They are built from this source and sideloaded for
 testing, so they are not behind the download buttons or in the published installers yet; see
-[Phone builds](#phone-builds) for how they are built. **The Android build may not work**: it
-installs, opens and signs in, but it is the least tested build Daymap has and parts of it still
-do not behave the way they do on a desktop or an iPhone.
+[Phone builds](#phone-builds) for how they are built. **The Android build may work on some
+phones but not others.** There are no confirmed working Android devices yet: it installs, opens
+and signs in, but it is the least tested build Daymap has and parts of it still do not behave
+the way they do on a desktop or an iPhone.
 
 ## Release notes
 

@@ -1,9 +1,10 @@
 # Installing Daymap on Android
 
-> **The Android build may not work.** It installs, opens and signs in, but it is the least
-> tested build Daymap has and some things still do not behave the way they do on a desktop or
-> an iPhone. Treat it as something to try rather than a supported app, and keep the iPhone or
-> desktop build as your everyday one.
+> **The Android build may work on some phones but not others.** No Android device is confirmed
+> working yet. It installs, opens and signs in, but it is the least tested build Daymap has and
+> some things still do not behave the way they do on a desktop or an iPhone. Treat it as
+> something to try rather than a supported app, and keep the iPhone or desktop build as your
+> everyday one.
 
 The Android build is `Daymap_<version>_android.apk` on the
 [latest release](https://github.com/Ushio-Kasana/daymap-Client/releases/latest) page. It is one

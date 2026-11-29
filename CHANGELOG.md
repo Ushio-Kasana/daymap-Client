@@ -6,10 +6,10 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
-> **The Android build may not work.** It installs, opens and signs in, and the two fixes below
-> are the latest attempt at making it behave, but Android is the least tested build Daymap has
-> and those fixes could not be checked on a device. Treat it as something to try rather than a
-> supported app.
+> **The Android build may work on some phones but not others.** No Android device is confirmed
+> working yet. It installs, opens and signs in, and the two fixes below are the latest attempt
+> at making it behave, but Android is the least tested build Daymap has and neither fix could
+> be checked on a device. Treat it as something to try rather than a supported app.
 
 ### Added
 
