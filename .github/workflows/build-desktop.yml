@@ -9,7 +9,9 @@ on:
         type: string
 concurrency:
   group: desktop-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  # A release build is never cancelled by a later dispatch: a run started for a
+  # tag has to reach the end or the release stays half-published.
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -110,13 +112,19 @@ jobs:
         shell: bash
         run: |
           version="${RELEASE_TAG#v}"
+          package_version="$(node -p "require('./package.json').version")"
+          if [ "$version" != "$package_version" ]; then
+            echo "::error::release_tag is ${RELEASE_TAG} but package.json says ${package_version}. Bump package.json, package-lock.json, Cargo.toml, Cargo.lock and tauri.conf.json first."
+            exit 1
+          fi
           notes="$(awk -v version="$version" '
             index($0, "## [" version "]") == 1 { capture = 1 }
             capture && /^## \[/ && index($0, "## [" version "]") != 1 { exit }
             capture { print }
           ' CHANGELOG.md)"
           if [ -z "$notes" ]; then
-            echo "::error::No CHANGELOG.md section found for ${RELEASE_TAG}."
+            echo "::error::No CHANGELOG.md section found for ${RELEASE_TAG}. Sections in CHANGELOG.md:"
+            grep -n '^## \[' CHANGELOG.md || true
             exit 1
           fi
           {

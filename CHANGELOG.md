@@ -6,6 +6,8 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-29
+
 > **The Android build may work on some phones but not others.** No Android device is confirmed
 > working yet. It installs, opens and signs in, and the two fixes below are the latest attempt
 > at making it behave, but Android is the least tested build Daymap has and neither fix could
@@ -555,7 +557,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.2
 [0.2.1]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.0
 [0.1.9]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.9
