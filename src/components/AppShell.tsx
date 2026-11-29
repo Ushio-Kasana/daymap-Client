@@ -8,13 +8,15 @@ import type {
   OverdueSettings,
   Section,
 } from "../types";
-import { errorText, invoke } from "../api";
+import { errorText, invoke, isTauri, listen } from "../api";
 import { schoolLabel, taskIsOverdue, updatedLabel } from "../dates";
 import {
+  loadAlertedVersion,
   loadLocalProfile,
   localDisplayName,
   localInitials,
   profileKey,
+  saveAlertedVersion,
   saveLocalProfile,
 } from "../localProfile";
 import {
@@ -36,7 +38,12 @@ import {
   type NativeTabItem,
 } from "../nativeTabBar";
 import { useNarrowScreen } from "../useNarrowScreen";
-import { installHint, useUpdater, type UpdaterController } from "../updater";
+import {
+  installHint,
+  isNewerVersion,
+  useUpdater,
+  type UpdaterController,
+} from "../updater";
 import { Tasks } from "./Tasks";
 import { Timetable } from "./Timetable";
 import { Overview, type OverviewOpen } from "./Overview";
@@ -238,12 +245,77 @@ export function AppShell({
     localProfile.reduceTransparency,
   ]);
 
+  // Counts the user's own reloads. Pages use it to ask the backend for fresh
+  // data; without it, anything already saved in this run is reused silently.
+  const [reloadToken, setReloadToken] = useState(0);
+  // The reload job reports each step it saves, so the bar can say which one is
+  // running and how many are left.
+  const [refreshProgress, setRefreshProgress] = useState<{
+    label: string;
+    done: number;
+    total: number;
+    finished: boolean;
+    background?: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void listen<{
+      label: string;
+      done: number;
+      total: number;
+      finished: boolean;
+      background?: boolean;
+    }>("cache-refresh-progress", (event) => {
+      if (!disposed) setRefreshProgress(event.payload.finished ? null : event.payload);
+    }).then((off) => {
+      if (disposed) off();
+      else stop = off;
+    });
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, []);
+  const reload = useCallback(() => {
+    setReloadToken((value) => value + 1);
+    // The section on screen is refreshed first, then the rest in the background.
+    if (isTauri()) {
+      void invoke("refresh_all", { section }).catch(() => {});
+    }
+    onRefresh();
+  }, [onRefresh, section]);
+
   const accountName = localDisplayName(user, localProfile);
   const overdue =
     dashboard?.tasks.filter((task) => taskIsOverdue(task, overdueSettings)).length ?? 0;
   const unread = dashboard?.messages.filter((message) => !message.read).length ?? 0;
   const flush = section === "messages" || section === "notices";
   const updater = useUpdater();
+  // A release is announced once. Update alerts are off by default, so the
+  // banner only appears when the user asks for a check; with them on it shows
+  // for a version newer than the one last announced on this device and then
+  // stays quiet until another release passes it.
+  const [alertedVersion, setAlertedVersion] = useState(() =>
+    loadAlertedVersion(user, demo),
+  );
+  useEffect(() => {
+    setAlertedVersion(loadAlertedVersion(user, demo));
+  }, [user, demo]);
+  const availableUpdate = updater.available;
+  const announceUpdate =
+    Boolean(availableUpdate) &&
+    !updater.dismissed &&
+    (updater.manualCheck ||
+      (localProfile.updateAlerts &&
+        isNewerVersion(availableUpdate!.version, alertedVersion)));
+  useEffect(() => {
+    if (!availableUpdate || !announceUpdate) return;
+    if (!isNewerVersion(availableUpdate.version, alertedVersion)) return;
+    saveAlertedVersion(user, demo, availableUpdate.version);
+    setAlertedVersion(availableUpdate.version);
+  }, [availableUpdate, announceUpdate, alertedVersion, user, demo]);
   // On a phone Appearance is reached from Settings, so its tab is hidden and
   // the Settings tab stays selected while either half is open.
   const narrow = useNarrowScreen();
@@ -413,6 +485,20 @@ export function AppShell({
     }
   }, [section, localProfile.hiddenSections, visibleNav, onSection]);
 
+  // What the app is doing right now, for the phone banner at the very top of the
+  // screen: a reload, a first load, or the quiet cache filling itself.
+  const activityLabel = refreshProgress
+    ? refreshProgress.background
+      ? "Caching offline data"
+      : refreshProgress.total > 0
+        ? `Refreshing ${Math.min(refreshProgress.done + 1, refreshProgress.total)} of ${refreshProgress.total}${
+            refreshProgress.label ? ` · ${refreshProgress.label}` : ""
+          }`
+        : "Refreshing…"
+    : loading && dashboard && !demo
+      ? "Refreshing…"
+      : null;
+
   return (
     <div className={`app-shell ${backgroundClass}`}>
       {backgroundPhoto && (
@@ -536,16 +622,16 @@ export function AppShell({
           >
             <Icon name={localProfile.sidebarCollapsed ? "right" : "left"} size={16} />
           </button>
-          <button
-            type="button"
-            className="icon-button"
-            title="Refresh"
-            aria-label="Refresh dashboard"
-            onClick={onRefresh}
-            disabled={loading || demo}
-          >
-            <Icon name="refresh" size={16} />
-          </button>
+                      <button
+              type="button"
+              className="icon-button"
+              title="Refresh"
+              aria-label="Refresh dashboard"
+              onClick={reload}
+              disabled={loading || demo}
+            >
+              <Icon name="refresh" size={16} />
+            </button>
         </div>
 
         <button type="button" className="signout-button" onClick={onSignOut}>
@@ -563,7 +649,7 @@ export function AppShell({
             <button
               type="button"
               className="icon-button"
-              onClick={onRefresh}
+              onClick={reload}
               disabled={loading || demo}
               title="Refresh"
               aria-label="Refresh"
@@ -582,12 +668,35 @@ export function AppShell({
           </div>
         </header>
 
-        {updater.available && !updater.dismissed && <UpdateBanner updater={updater} />}
+        {announceUpdate && <UpdateBanner updater={updater} />}
 
-        {loading && dashboard && !demo && (
+        {narrow && activityLabel && (
+          <div className="phone-cache-slot">
+            <div className="phone-cache-banner" role="status" aria-live="polite">
+              <span className="spinner" />
+              <span>{activityLabel}</span>
+            </div>
+          </div>
+        )}
+
+        {refreshProgress && !narrow && (
           <div className="obtaining-bar" role="status" aria-live="polite">
             <span className="spinner" />
-            <span>Obtaining the latest from Daymap…</span>
+            <span>
+              {refreshProgress.total > 0
+                ? `Refreshing ${Math.min(refreshProgress.done + 1, refreshProgress.total)} of ${refreshProgress.total}`
+                : "Refreshing…"}
+              {refreshProgress.label ? ` · ${refreshProgress.label}` : ""}
+            </span>
+          </div>
+        )}
+
+        {!refreshProgress && loading && dashboard && !demo && !narrow && (
+          <div className="obtaining-bar" role="status" aria-live="polite">
+            <span className="spinner" />
+            <span>
+              {narrow ? "Refreshing…" : "Obtaining the latest from Daymap…"}
+            </span>
           </div>
         )}
 
@@ -606,7 +715,7 @@ export function AppShell({
           onTouchEnd={() => {
             if (pullStart.current == null) return;
             pullStart.current = null;
-            if (pull >= 52) onRefresh();
+            if (pull >= 52) reload();
             setPull(0);
           }}
         >
@@ -626,7 +735,7 @@ export function AppShell({
             <div className="error-banner" role="alert">
               <Icon name="warning" size={16} />
               <span>{error}</span>
-              <button type="button" className="link-button" onClick={onRefresh}>
+              <button type="button" className="link-button" onClick={reload}>
                 Retry
               </button>
             </div>
@@ -684,9 +793,10 @@ export function AppShell({
               focus={overviewFocus}
               obtaining={loading}
               onMarkRead={onMarkMessageRead}
-              onRefresh={onRefresh}
+              onRefresh={reload}
               profile={localProfile}
               onProfileChange={changeLocalProfile}
+              reloadToken={reloadToken}
             />
           ) : section === "notices" ? (
             <Notices dashboard={dashboard} demo={demo} obtaining={loading} />
@@ -697,6 +807,7 @@ export function AppShell({
               onOpenClass={demo ? undefined : openClass}
               profile={localProfile}
               onProfileChange={changeLocalProfile}
+              reloadToken={reloadToken}
             />
           ) : (
             <Settings
@@ -815,8 +926,8 @@ function UpdateVisitNotice({ updater }: { updater: UpdaterController }) {
         </div>
         <div className="modal-body update-keychain-body">
           <p>
-            Daymap can&apos;t install updates on this device itself. Open the download page to
-            get the new build?
+            Daymap can&apos;t install updates on this device itself. Open the release page in
+            your browser to get the new build?
           </p>
           {updater.error && (
             <p className="settings-update-error" role="alert">
@@ -839,7 +950,7 @@ function UpdateVisitNotice({ updater }: { updater: UpdaterController }) {
               className="primary-button update-install-button"
               onClick={() => void updater.openDownloadPage()}
             >
-              Open download page
+              Open release page
             </button>
           </div>
         </div>
@@ -880,7 +991,7 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
                 : updater.downloading
                   ? "Downloading the installer to your Downloads folder."
                   : updater.mobile
-                    ? "Open the download page to get the newest build."
+                    ? "Open the release page to get the newest build."
                     : "Download the installer here."}
             </span>
             <span className="update-banner-help">{help}</span>

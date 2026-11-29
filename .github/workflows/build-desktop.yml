@@ -227,6 +227,9 @@ jobs:
         run: |
           cd src-tauri
           CI=true npx tauri android init --ci
+          # init writes Tauri's placeholder launcher icon; this puts the app's
+          # own artwork into the generated project before Gradle runs.
+          bash ../scripts/android-icons.sh
           CI=true npx tauri android build --apk --target aarch64 armv7 x86_64
 
       # Release APKs come out unsigned. With no signing secrets the APK is

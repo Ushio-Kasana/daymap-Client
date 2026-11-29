@@ -1736,15 +1736,34 @@ button.message-row:active {
 }
 
 .segmented {
+  position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--segments, 4), minmax(0, 1fr));
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--field);
   padding: 2px;
 }
 
+/* One pill that slides to the chosen tab, instead of each tab lighting up on
+   its own: the switch reads as movement rather than a jump. */
+.segment-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / var(--segments, 4));
+  border-radius: 5px;
+  background: var(--accent);
+  box-shadow: 0 2px 7px rgba(46, 102, 222, 0.18);
+  transform: translateX(calc(var(--segment-index, 0) * 100%));
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
 .segment {
+  position: relative;
+  z-index: 1;
   overflow: hidden;
   border: 0;
   border-radius: 5px;
@@ -1762,8 +1781,9 @@ button.message-row:active {
 }
 
 .segment.active {
-  background: var(--accent);
-  box-shadow: 0 2px 7px rgba(46, 102, 222, 0.18);
+  /* Colour only: the sliding pill behind it draws the fill. */
+  background: transparent;
+  box-shadow: none;
   color: #fff;
 }
 
@@ -5782,6 +5802,57 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
   display: none;
 }
 
+/* The phone's own top banner, revealed by the narrow layout. */
+/* The banner sits in the phone's own column: it takes up room instead of
+   covering the page, so nothing is ever hidden behind it. */
+.phone-cache-slot,
+.phone-cache-banner {
+  display: none;
+}
+
+@keyframes phone-banner-push {
+  from {
+    max-height: 0;
+    opacity: 0;
+  }
+  to {
+    max-height: 88px;
+    opacity: 1;
+  }
+}
+
+/* Content arriving rather than appearing: a section fades up as it opens. */
+@keyframes page-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-rise {
+  from {
+    opacity: 0;
+    transform: scale(0.985) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes task-list-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* Belt and braces: the phone header actions must never show at desktop widths,
    even for the frame before React notices the window was resized. */
 .phone-header-actions {
@@ -5799,6 +5870,58 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
 @media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
   :root {
     --mobile-bar: 56px;
+  }
+
+  /* A refresh is a small pill on a phone rather than a full-width strip, so the
+     page behind it does not jump down and the label still says what the wait
+     is for. */
+  .obtaining-bar {
+    align-self: center;
+    width: fit-content;
+    max-width: calc(100% - 24px);
+    justify-content: center;
+    margin: 6px auto 0;
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    border-radius: 999px;
+    padding: 3px 10px;
+  }
+
+  /* Anything the app is doing — a reload, a first load, or the cache filling
+     itself in the background — opens a strip at the very top of the phone's
+     column. It is part of the layout, so the page is pushed down a little
+     rather than covered: every other line stays visible underneath it. */
+  .phone-cache-slot {
+    display: block;
+    flex: 0 0 auto;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--panel) 88%, transparent);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+    animation: phone-banner-push 210ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .phone-cache-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: calc(env(safe-area-inset-top, 0px) + 5px) 14px 6px;
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 570;
+  }
+
+  .phone-cache-banner .spinner {
+    width: 12px;
+    height: 12px;
+    border-width: 1.5px;
+  }
+
+  .phone-cache-banner span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* One column: the page above, the navigation pinned to the bottom edge. */
@@ -6120,6 +6243,10 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
     padding: 7px 3px;
   }
 
+  .tasks-layout .task-controls .segment-thumb {
+    border-radius: 9px;
+  }
+
   /* Messages and notices: the list fills the screen, one opens over it. */
 
   .page-scroll.flush {
@@ -6407,7 +6534,8 @@ html[data-text-size="xlarge"] {
     padding: 7px 3px;
   }
 
-  .segment.active {
+  .segment-thumb {
+    border-radius: 8px;
     box-shadow: 0 1px 4px rgba(46, 102, 222, 0.2);
   }
 
@@ -7315,5 +7443,62 @@ html[data-native-tabbar] .app-shell > .sidebar {
     height: 48px;
     flex: 0 0 48px;
     padding: 0 12px;
+  }
+}
+
+/* Motion (2026-11-29)
+
+   Movement is added here rather than scattered through the rules above, and
+   only for people who have not asked their device to reduce it. */
+
+@media (prefers-reduced-motion: reduce) {
+  .segment-thumb {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A section fades up as it opens. Opacity only: a transform or a filter on
+     the page would make fixed-position bars inside it jump to the page's
+     corner for the length of the animation. */
+  .page-scroll > * {
+    animation: page-fade-in 220ms ease-out;
+  }
+
+  /* A dialog arrives rather than appearing: the backdrop settles, the sheet
+     lifts into place. */
+  .modal-backdrop {
+    animation: page-fade-in 180ms ease-out;
+  }
+
+  .modal-card {
+    animation: sheet-rise 230ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Switching Upcoming / Overdue / Completed: the pill slides across and the
+     list beneath arrives with it. */
+  .task-list-scroll {
+    animation: task-list-in 200ms ease-out;
+  }
+
+  /* Taps answer back: the row or button presses in and springs out. */
+  .nav-row,
+  .task-list-row,
+  .message-list-row,
+  .notice-list-row,
+  .secondary-button,
+  .primary-button,
+  .icon-button {
+    transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .nav-row:active,
+  .task-list-row:active,
+  .message-list-row:active,
+  .notice-list-row:active,
+  .secondary-button:active,
+  .primary-button:active,
+  .icon-button:active {
+    transform: scale(0.982);
   }
 }

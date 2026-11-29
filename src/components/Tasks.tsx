@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { errorText, invoke, isTauri, openExternal } from "../api";
 import {
@@ -182,7 +188,24 @@ export function Tasks({
               </button>
             </div>
           )}
-          <div className="segmented" role="tablist" aria-label="Task filter">
+          <div
+            className="segmented"
+            role="tablist"
+            aria-label="Task filter"
+            style={{ "--segments": FILTERS.length } as CSSProperties}
+          >
+            <span
+              className="segment-thumb"
+              aria-hidden="true"
+              style={
+                {
+                  "--segment-index": Math.max(
+                    0,
+                    FILTERS.findIndex((item) => item.id === filter),
+                  ),
+                } as CSSProperties
+              }
+            />
             {FILTERS.map((item) => (
               <button
                 key={item.id}
@@ -252,7 +275,7 @@ export function Tasks({
           </div>
         </div>
 
-        <div className="task-list-scroll">
+        <div className="task-list-scroll" key={filter}>
           {filtered.length === 0 ? (
             <div className="empty-state small">
               <Icon name="tasks" size={30} />

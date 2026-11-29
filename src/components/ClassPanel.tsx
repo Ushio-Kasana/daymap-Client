@@ -51,7 +51,7 @@ export function ClassPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     setLoading(true);
     setError(null);
     try {
@@ -59,6 +59,9 @@ export function ClassPanel({
         eventId: target.eventId ?? null,
         className: target.className ?? null,
         classCode: target.classCode ?? null,
+        // A class already opened in this run is shown from the cache; the
+        // retry button asks Daymap again.
+        refresh,
       });
       setOverview(data);
     } catch (cause) {
@@ -69,7 +72,7 @@ export function ClassPanel({
   }, [target.classCode, target.className, target.eventId]);
 
   useEffect(() => {
-    void load();
+    void load(false);
   }, [load]);
 
   const classTasks = useMemo(() => {
@@ -151,7 +154,7 @@ export function ClassPanel({
             <div className="notice-line error">
               <Icon name="warning" size={14} />
               <span>{error}</span>
-              <button type="button" className="link-button" onClick={() => void load()}>
+              <button type="button" className="link-button" onClick={() => void load(true)}>
                 Retry
               </button>
             </div>

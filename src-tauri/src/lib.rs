@@ -6,6 +6,7 @@ mod classes;
 mod messages;
 mod models;
 mod overdue;
+mod prefetch;
 mod prefs;
 mod retry;
 mod share;
@@ -25,6 +26,7 @@ use auth::{
     touch_id_enabled, upload_message_attachment, AppState,
 };
 use overdue::{load_overdue_settings, save_overdue_settings};
+use prefetch::{prefetch_timetable, refresh_all};
 use prefs::{host_arch, load_cache_settings, save_cache_settings};
 use share::{export_config_file, share_cancel, share_receive_config, share_send_config};
 use updates::{download_update, open_update_installer, quit_app};
@@ -33,6 +35,7 @@ use updates::{download_update, open_update_installer, quit_app};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_glass_tabbar::init())
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
@@ -78,6 +81,8 @@ pub fn run() {
             share_receive_config,
             share_cancel,
             export_config_file,
+            prefetch_timetable,
+            refresh_all,
             quit_app
         ])
         .run(tauri::generate_context!())

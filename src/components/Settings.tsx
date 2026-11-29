@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { errorText, invoke, isTauri, listen } from "../api";
 import {
   cancelShare,
@@ -85,6 +91,40 @@ const OVERVIEW_STAT_COPY: Record<OverviewStat, string> = {
   unread: "Messages you have not opened yet.",
   notices: "School bulletins and announcements.",
 };
+
+/// What a configuration actually carries, so applying one says which names and
+/// colours arrived instead of leaving a missing set to be noticed later.
+function configParts({ profile, settings }: Omit<ReceivedConfig, "from">): string[] {
+  const count = (value?: Record<string, string>) => Object.keys(value ?? {}).length;
+  const plural = (amount: number, one: string, many = `${one}s`) =>
+    `${amount} ${amount === 1 ? one : many}`;
+  const classes = count(profile.classNames);
+  const icons = count(profile.classIcons);
+  const teachers = count(profile.teacherNames);
+  const colours = count(profile.classColours) + count(profile.senderColours);
+  const muted = settings?.mutedClasses.length ?? 0;
+  const notOverdue = settings?.notOverdueTaskIds.length ?? 0;
+  return [
+    classes ? plural(classes, "class name") : "",
+    icons ? plural(icons, "icon") : "",
+    teachers ? plural(teachers, "teacher name") : "",
+    colours ? plural(colours, "colour") : "",
+    muted ? plural(muted, "muted class", "muted classes") : "",
+    notOverdue ? `${plural(notOverdue, "task")} marked not overdue` : "",
+  ].filter((part) => part.length > 0);
+}
+
+function configSummary(contents: Omit<ReceivedConfig, "from">): string {
+  const parts = configParts(contents);
+  return parts.length > 0 ? `: ${parts.join(", ")}` : "";
+}
+
+function configContents(contents: Omit<ReceivedConfig, "from">): string {
+  const parts = configParts(contents);
+  return parts.length > 0
+    ? `It carries ${parts.join(", ")}.`
+    : "It carries no names, colours or overdue rules.";
+}
 
 const START_PAGES: Array<{ id: Section; label: string }> = [
   ...MAIN_SECTIONS.map((id) => ({ id, label: SECTION_META[id].label })),
@@ -513,8 +553,8 @@ export function Settings({
           if (disposed) return;
           setShareBusy(null);
           try {
-            const profile = parseConfig(event.payload.payload);
-            setIncoming({ profile, from: event.payload.from });
+            const contents = parseConfig(event.payload.payload);
+            setIncoming({ ...contents, from: event.payload.from });
             setShareStatus(`Received a configuration from ${event.payload.from}.`);
             setShareError(null);
           } catch (cause) {
@@ -609,7 +649,7 @@ export function Settings({
     setShareError(null);
     setShareStatus("Looking for another device on your Wi-Fi…");
     try {
-      const address = await sendConfig(localProfile);
+      const address = await sendConfig(localProfile, overdueSettings);
       setShareStatus(`Configuration sent to ${address}.`);
     } catch (cause) {
       setShareStatus(null);
@@ -642,14 +682,19 @@ export function Settings({
   const applyIncoming = () => {
     if (!incoming) return;
     onLocalProfileChange(incoming.profile);
+    // Muted classes and tasks marked not overdue live with the overdue rules,
+    // so they are applied alongside the profile rather than left behind.
+    if (incoming.settings) onOverdueSettingsChange(incoming.settings);
     setIncoming(null);
-    setShareStatus(`Applied the configuration from ${incoming.from}.`);
+    setShareStatus(
+      `Applied the configuration from ${incoming.from}${configSummary(incoming)}.`,
+    );
   };
 
   const exportConfiguration = async () => {
     setShareError(null);
     try {
-      const path = await exportConfig(localProfile);
+      const path = await exportConfig(localProfile, overdueSettings);
       setShareStatus(`Saved to ${path}`);
     } catch (cause) {
       setShareError(errorText(cause));
@@ -660,9 +705,12 @@ export function Settings({
     if (!file) return;
     setShareError(null);
     try {
-      const profile = parseConfig(await file.text());
-      onLocalProfileChange(profile);
-      setShareStatus("Configuration imported from the file.");
+      const contents = parseConfig(await file.text());
+      onLocalProfileChange(contents.profile);
+      if (contents.settings) onOverdueSettingsChange(contents.settings);
+      setShareStatus(
+        `Configuration imported from the file${configSummary(contents)}.`,
+      );
     } catch (cause) {
       setShareError(errorText(cause));
     }
@@ -735,6 +783,11 @@ export function Settings({
           role="tablist"
           aria-label="Settings sections"
         >
+          <span
+            className="segment-thumb"
+            aria-hidden="true"
+            style={{ "--segments": 2, "--segment-index": appearance ? 1 : 0 } as CSSProperties}
+          />
           <button
             type="button"
             role="tab"
@@ -2407,6 +2460,7 @@ export function Settings({
                   <span>
                     Applying it replaces the colours, names and picture set on this device.
                   </span>
+                  <span>{configContents(incoming)}</span>
                 </div>
                 <div className="session-actions">
                   <button
@@ -2500,7 +2554,10 @@ export function Settings({
         <div className="settings-row settings-update-row">
           <div>
             <strong>Daymap {updater.currentVersion}</strong>
-            <span>Checks the latest GitHub release when Daymap starts.</span>
+            <span>
+              Checks the latest GitHub release when Daymap starts. The update banner only
+              appears when Update alerts is on.
+            </span>
           </div>
           <button
             type="button"
@@ -2517,6 +2574,31 @@ export function Settings({
           </button>
         </div>
 
+        <div className="settings-row">
+          <div>
+            <strong>Update alerts</strong>
+            <span>
+              Shows the update banner once for each new version, then stays quiet until a
+              newer one is published. Off by default; a check here always answers.
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={localProfile.updateAlerts}
+            aria-label="Update alerts"
+            className={`settings-switch ${localProfile.updateAlerts ? "on" : ""}`}
+            onClick={() =>
+              onLocalProfileChange({
+                ...localProfile,
+                updateAlerts: !localProfile.updateAlerts,
+              })
+            }
+          >
+            <span />
+          </button>
+        </div>
+
         {available && (
           <div className="settings-update-available">
             <div className="settings-update-heading">
@@ -2528,7 +2610,7 @@ export function Settings({
                     : updater.opening
                       ? "Opening the installer. Daymap will quit."
                       : updater.mobile
-                        ? "Open the download page in your browser to get it."
+                        ? "Open the release page in your browser to get it."
                         : "Download and open the installer from here."}
                 </span>
               </div>
@@ -2592,15 +2674,19 @@ export function Settings({
             <span>Caching</span>
           </div>
           <p className="settings-copy">
-            Daymap can keep content and contact names on this computer so they open without a
-            connection. Turning either off deletes what is already saved and stops it being
-            saved again. Your Daymap account is not affected.
+            Daymap keeps content and contact names on this device so they open without a
+            connection. Every timetable week, class overview, lesson file list and assignment
+            it receives is saved with the date it arrived, and while nothing else is happening
+            it also saves the weeks around today and their classes ahead of time. Turning
+            either switch off deletes what is already saved and stops it being saved again.
+            Your Daymap account is not affected.
           </p>
           <div className="settings-row">
             <div>
               <strong>Cache content</strong>
               <span>
-                Dashboard, timetable, tasks, messages, class notes and assignment details.
+                Dashboard, timetable weeks, class overviews with attendance, lesson files,
+                tasks, messages and class notes.
               </span>
             </div>
             <button
@@ -2653,8 +2739,10 @@ export function Settings({
         </div>
         <p className="settings-copy">
           Daymap keeps your last dashboard, messages, assignment details and timetable weeks on
-          this computer so they open without a connection. Sign-in tokens are stored separately
-          in the operating system keychain and are not affected.
+          this computer so they open without a connection, and pages saved in the current run
+          are shown without asking Daymap again. The reload button fetches everything fresh,
+          starting with the page you are on. Sign-in tokens are stored separately in the
+          operating system keychain and are not affected.
         </p>
         <div className="settings-row">
           <div>

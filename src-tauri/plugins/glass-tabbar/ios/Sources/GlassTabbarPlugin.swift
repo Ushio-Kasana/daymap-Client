@@ -31,11 +31,30 @@ final class GlassTabbarPlugin: Plugin {
   private var buttons: [UIButton] = []
   private var badgeLabels: [UILabel] = []
   private var itemIds: [String] = []
+  private var itemSymbols: [String] = []
   private var selectedId = ""
+  /// The selection the buttons were last styled for; used to skip rewriting
+  /// symbols that have not changed.
+  private var styledSelection = ""
+  /// The pill has a starting place once the first layout has run; only moves
+  /// after that are worth animating.
+  private var hasPositioned = false
   private var accent = UIColor.systemIndigo
 
   override func load(webview: WKWebView) {
     self.webview = webview
+    lockZoom(webview)
+  }
+
+  /// The app is a fixed layout, not a web page: pinch zoom and the automatic
+  /// zoom the webview applies when a small-text field is focused are both shut
+  /// off, so typing never moves or rescales the interface.
+  private func lockZoom(_ webview: WKWebView) {
+    let scrollView = webview.scrollView
+    scrollView.minimumZoomScale = 1
+    scrollView.maximumZoomScale = 1
+    scrollView.bouncesZoom = false
+    scrollView.pinchGestureRecognizer?.isEnabled = false
   }
 
   @objc public func update(_ invoke: Invoke) throws {
@@ -48,7 +67,7 @@ final class GlassTabbarPlugin: Plugin {
 
   @objc public func hide(_ invoke: Invoke) throws {
     DispatchQueue.main.async {
-      self.bar?.removeFromSuperview()
+      let bar = self.bar
       self.bar = nil
       self.glassView = nil
       self.stack = nil
@@ -56,6 +75,13 @@ final class GlassTabbarPlugin: Plugin {
       self.buttons = []
       self.badgeLabels = []
       self.itemIds = []
+      self.itemSymbols = []
+      self.hasPositioned = false
+      if let bar {
+        UIView.animate(withDuration: 0.18, animations: { bar.alpha = 0 }) { _ in
+          bar.removeFromSuperview()
+        }
+      }
       invoke.resolve()
     }
   }
@@ -64,6 +90,9 @@ final class GlassTabbarPlugin: Plugin {
 
   private func render(_ state: GlassTabState) {
     guard let webview, let host = webview.superview else { return }
+    // A page load can restore the webview's zoom limits; this runs on every
+    // navigation, so the lock is reapplied as the app moves around.
+    lockZoom(webview)
     if let hex = state.accent, let colour = UIColor(hexString: hex) {
       accent = colour
     }
@@ -79,13 +108,48 @@ final class GlassTabbarPlugin: Plugin {
     selection?.backgroundColor = accent.withAlphaComponent(0.16)
 
     selectedId = state.selected
-    rebuild(items: state.items)
+    // The bar is only rebuilt when the tabs themselves change. Recreating the
+    // buttons on every update threw away the views the pill is pinned to, so
+    // the slide lost its starting frame and the pill appeared to teleport.
+    let ids = state.items.map { $0.id }
+    if ids != itemIds || buttons.isEmpty {
+      rebuild(items: state.items)
+    } else {
+      updateBadges(state.items)
+    }
     applySelection()
+    reveal(bar)
+  }
+
+  /// The bar lifts into place the first time the app asks for it.
+  private func reveal(_ bar: UIView) {
+    guard bar.alpha < 1 else { return }
+    bar.transform = CGAffineTransform(translationX: 0, y: 16)
+    UIView.animate(
+      withDuration: 0.46,
+      delay: 0,
+      usingSpringWithDamping: 0.84,
+      initialSpringVelocity: 0.18,
+      options: [.allowUserInteraction]
+    ) {
+      bar.alpha = 1
+      bar.transform = .identity
+    }
   }
 
   private func makeBar(in host: UIView) -> UIView {
     let container = UIView()
     container.translatesAutoresizingMaskIntoConstraints = false
+    // A soft shadow under the glass so the bar reads as floating over the page
+    // rather than painted onto it. The corner radius lets the shadow follow
+    // the bar's shape instead of drawing a rectangle behind it.
+    container.layer.cornerRadius = 20
+    container.layer.cornerCurve = .continuous
+    container.layer.shadowColor = UIColor.black.cgColor
+    container.layer.shadowOpacity = 0.16
+    container.layer.shadowRadius = 20
+    container.layer.shadowOffset = CGSize(width: 0, height: 10)
+    container.alpha = 0
 
     let effectView: UIVisualEffectView
     if #available(iOS 26.0, *) {
@@ -151,6 +215,8 @@ final class GlassTabbarPlugin: Plugin {
     buttons = []
     badgeLabels = []
     itemIds = items.map { $0.id }
+    itemSymbols = items.map { $0.symbol }
+    styledSelection = ""
 
     for item in items {
       let button = UIButton(type: .system)
@@ -177,13 +243,6 @@ final class GlassTabbarPlugin: Plugin {
       badge.clipsToBounds = true
       badge.isUserInteractionEnabled = false
       badge.translatesAutoresizingMaskIntoConstraints = false
-      if let count = item.badge, count > 0 {
-        badge.text = count > 99 ? "99+" : "\(count)"
-        badge.isHidden = false
-      } else {
-        badge.text = nil
-        badge.isHidden = true
-      }
       button.addSubview(badge)
       NSLayoutConstraint.activate([
         badge.topAnchor.constraint(equalTo: button.topAnchor, constant: 2),
@@ -196,13 +255,45 @@ final class GlassTabbarPlugin: Plugin {
       buttons.append(button)
       badgeLabels.append(badge)
     }
+
+    updateBadges(items)
+  }
+
+  /// Counts change far more often than the tabs do, so they are updated in
+  /// place rather than by rebuilding the bar.
+  private func updateBadges(_ items: [GlassTabItem]) {
+    for (index, item) in items.enumerated() where index < badgeLabels.count {
+      let badge = badgeLabels[index]
+      if let count = item.badge, count > 0 {
+        badge.text = count > 99 ? "99+" : "\(count)"
+        badge.isHidden = false
+      } else {
+        badge.text = nil
+        badge.isHidden = true
+      }
+    }
   }
 
   private func applySelection() {
+    let selectionChanged = styledSelection != selectedId
+    styledSelection = selectedId
     for (index, button) in buttons.enumerated() {
       let isSelected = itemIds[index] == selectedId
       button.configuration?.baseForegroundColor = isSelected ? accent : UIColor.secondaryLabel
       button.tintColor = isSelected ? accent : UIColor.secondaryLabel
+      // The active symbol thickens, the way the system bar does it, so the
+      // selection reads even when the tint is close to the label colour. Only
+      // a change of selection rewrites it: assigning a configuration rebuilds
+      // the image view, which cut a press animation short.
+      if selectionChanged, index < itemSymbols.count {
+        button.configuration?.image = UIImage(
+          systemName: itemSymbols[index],
+          withConfiguration: UIImage.SymbolConfiguration(
+            pointSize: 19,
+            weight: isSelected ? .semibold : .regular
+          )
+        )
+      }
     }
 
     guard let selection, let stack,
@@ -218,11 +309,57 @@ final class GlassTabbarPlugin: Plugin {
     ]
     NSLayoutConstraint.activate(selectionConstraints)
     selection.superview?.bringSubviewToFront(stack)
+
+    let animate = hasPositioned
+    hasPositioned = true
+    // The whole bar is laid out, not just the pill's parent: both the pill and
+    // the buttons it is pinned to have to move together for the slide to read
+    // as movement instead of one element jumping.
+    guard animate else {
+      self.bar?.layoutIfNeeded()
+      return
+    }
+    UIView.animate(
+      withDuration: 0.4,
+      delay: 0,
+      usingSpringWithDamping: 0.8,
+      initialSpringVelocity: 0.35,
+      options: [.allowUserInteraction, .beginFromCurrentState]
+    ) {
+      self.bar?.layoutIfNeeded()
+    }
+  }
+
+  /// The tapped tab answers back through its symbol only. Scaling the whole
+  /// button shrank the label and badge with it, which read as the bar itself
+  /// zooming out and back.
+  private func press(_ button: UIButton) {
+    guard let icon = button.imageView else { return }
+    UIView.animate(
+      withDuration: 0.1,
+      delay: 0,
+      options: [.allowUserInteraction, .curveEaseOut]
+    ) {
+      icon.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+    } completion: { _ in
+      UIView.animate(
+        withDuration: 0.32,
+        delay: 0,
+        usingSpringWithDamping: 0.62,
+        initialSpringVelocity: 0.6,
+        options: [.allowUserInteraction]
+      ) {
+        icon.transform = .identity
+      }
+    }
   }
 
   private func select(_ id: String) {
     selectedId = id
     applySelection()
+    if let index = itemIds.firstIndex(of: id), index < buttons.count {
+      press(buttons[index])
+    }
     UIImpactFeedbackGenerator(style: .light).impactOccurred()
     let escaped = id.replacingOccurrences(of: "\\", with: "\\\\")
       .replacingOccurrences(of: "'", with: "\\'")

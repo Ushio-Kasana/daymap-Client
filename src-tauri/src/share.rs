@@ -75,12 +75,15 @@ pub async fn share_send_config(payload: String) -> Result<String, String> {
         .map_err(|error| format!("Couldn't broadcast on the local network: {error}"))?;
 
     let announcement = format!("{MAGIC} {PROTOCOL} {port} {}\n", device_label());
+    let targets = broadcast_targets();
     let announcer = tauri::async_runtime::spawn(async move {
         let until = Instant::now() + SEND_TIMEOUT;
         while Instant::now() < until {
-            let _ = socket
-                .send_to(announcement.as_bytes(), ("255.255.255.255", DISCOVERY_PORT))
-                .await;
+            for target in &targets {
+                let _ = socket
+                    .send_to(announcement.as_bytes(), (*target, DISCOVERY_PORT))
+                    .await;
+            }
             tokio::time::sleep(Duration::from_millis(600)).await;
         }
     });
@@ -149,6 +152,59 @@ pub fn share_receive_config(app: AppHandle) -> Result<(), String> {
 pub fn share_cancel(app: AppHandle) {
     RECEIVER_STOP.store(true, Ordering::SeqCst);
     let _ = app.emit("config-share-finished", ());
+}
+
+/// Every address a device on this network accepts a broadcast on. iOS refuses a
+/// send to 255.255.255.255, so the subnet's directed broadcast is announced as
+/// well; without it a configuration sent from a phone was never found on the
+/// other device even though the straight order worked.
+#[cfg(unix)]
+fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
+    use std::net::Ipv4Addr;
+
+    let mut targets = vec![Ipv4Addr::BROADCAST];
+    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: getifaddrs fills a linked list owned by libc. The head is checked
+    // before it is walked, each entry is only read after its pointers are
+    // checked, and the list is freed once it has been copied out.
+    unsafe {
+        if libc::getifaddrs(&mut list) != 0 {
+            return targets;
+        }
+        let mut cursor = list;
+        while !cursor.is_null() {
+            let entry = &*cursor;
+            let address = entry.ifa_addr;
+            let mask = entry.ifa_netmask;
+            if !address.is_null()
+                && !mask.is_null()
+                && i32::from((*address).sa_family) == libc::AF_INET
+            {
+                let ip = u32::from_be(
+                    (*(address as *const libc::sockaddr_in)).sin_addr.s_addr,
+                );
+                let netmask = u32::from_be(
+                    (*(mask as *const libc::sockaddr_in)).sin_addr.s_addr,
+                );
+                let directed = Ipv4Addr::from(ip | !netmask);
+                if directed != Ipv4Addr::BROADCAST
+                    && directed != Ipv4Addr::from(ip)
+                    && !targets.contains(&directed)
+                {
+                    targets.push(directed);
+                }
+            }
+            cursor = (*cursor).ifa_next;
+        }
+        libc::freeifaddrs(list);
+    }
+    targets
+}
+
+/// Windows accepts the limited broadcast, so there is nothing extra to send.
+#[cfg(not(unix))]
+fn broadcast_targets() -> Vec<std::net::Ipv4Addr> {
+    vec![std::net::Ipv4Addr::BROADCAST]
 }
 
 async fn receive_config() -> Result<(String, String), String> {

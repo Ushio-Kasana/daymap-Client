@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText, invoke, isTauri, listen, openExternal } from "../api";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -50,6 +50,9 @@ interface MessagesProps {
   onRefresh: () => void;
   profile: LocalProfile;
   onProfileChange: (profile: LocalProfile) => void;
+  /// Changes when the user presses reload, which is when the folders and the
+  /// open folder are asked for again instead of coming from the cache.
+  reloadToken?: number;
 }
 
 export function Messages({
@@ -61,6 +64,7 @@ export function Messages({
   onRefresh,
   profile,
   onProfileChange,
+  reloadToken,
 }: MessagesProps) {
   const [folders, setFolders] = useState<MessageFolder[]>(DEFAULT_FOLDERS);
   const [folderId, setFolderId] = useState("1");
@@ -105,10 +109,16 @@ export function Messages({
     };
   }, [demo]);
 
+  // A reload is the only thing that asks for the folder list again; opening
+  // Messages later in the same run uses what was saved.
+  const appliedFoldersReload = useRef(reloadToken ?? 0);
+  const appliedMessagesReload = useRef(reloadToken ?? 0);
   useEffect(() => {
     if (demo) return;
+    const force = (reloadToken ?? 0) !== appliedFoldersReload.current;
+    appliedFoldersReload.current = reloadToken ?? 0;
     let cancelled = false;
-    void invoke<MessageFolder[]>("load_message_folders")
+    void invoke<MessageFolder[]>("load_message_folders", { refresh: force })
       .then((loaded) => {
         if (!cancelled && loaded.length > 0) setFolders(loaded);
       })
@@ -118,7 +128,7 @@ export function Messages({
     return () => {
       cancelled = true;
     };
-  }, [demo]);
+  }, [demo, reloadToken]);
 
   useEffect(() => {
     setFolderError(null);
@@ -136,6 +146,8 @@ export function Messages({
     }
 
     let cancelled = false;
+    const forceMessages = (reloadToken ?? 0) !== appliedMessagesReload.current;
+    appliedMessagesReload.current = reloadToken ?? 0;
     setLoadingFolder(true);
     setFolderMessages([]);
     setSelectedId(null);
@@ -143,6 +155,7 @@ export function Messages({
       try {
         const loaded = await invoke<DaymapMessage[]>("load_folder_messages", {
           folderId,
+          refresh: forceMessages,
         });
         if (cancelled) return;
         const sorted = sortMessages(loaded);
@@ -157,7 +170,7 @@ export function Messages({
     return () => {
       cancelled = true;
     };
-  }, [folderId, demo]);
+  }, [folderId, demo, reloadToken]);
 
   const availableFolders = folders.length > 0 ? folders : DEFAULT_FOLDERS;
   const displayed = useMemo(

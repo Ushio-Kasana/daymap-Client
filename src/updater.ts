@@ -73,6 +73,9 @@ export interface UpdaterController {
   available: AvailableUpdate | null;
   error: string | null;
   dismissed: boolean;
+  /// Set once the user asks for a check in Settings, so that answer is shown
+  /// even when update alerts are turned off.
+  manualCheck: boolean;
   keychainNoticeOpen: boolean;
   mobile: boolean;
   visitNoticeOpen: boolean;
@@ -199,7 +202,7 @@ export function installHint(
   hasInstaller = true,
 ): string {
   if (isMobilePlatform(platform)) {
-    return "Open the download page in your browser, then install the new build the same way you installed this one.";
+    return "Open the release page in your browser, then install the new build the same way you installed this one.";
   }
 
   if (!hasInstaller) {
@@ -227,7 +230,13 @@ function updateFromRelease(
 
   const version = tag.replace(/^v/i, "");
   const platform = currentPlatform();
-  const installer = pickInstaller(release.assets ?? [], platform, arch);
+  // A phone installs the new build from the release page — an APK for Android,
+  // a build the owner signs for iOS — so it is never handed a desktop
+  // installer or a file it cannot open.
+  const mobile = isMobilePlatform(platform);
+  const installer = mobile
+    ? undefined
+    : pickInstaller(release.assets ?? [], platform, arch);
   const releaseUrl = release.html_url || RELEASES_PAGE;
 
   return {
@@ -236,9 +245,9 @@ function updateFromRelease(
     date: release.published_at,
     releaseUrl,
     downloadUrl: installer?.browser_download_url || releaseUrl,
-    downloadLabel: downloadLabel(installer),
-    downloadName: installer?.name,
-    downloadDigest: installer?.digest ?? null,
+    downloadLabel: mobile ? "Open release page" : downloadLabel(installer),
+    downloadName: mobile ? undefined : installer?.name,
+    downloadDigest: mobile ? null : installer?.digest ?? null,
     platform,
   };
 }
@@ -255,6 +264,7 @@ export function useUpdater(): UpdaterController {
   const [available, setAvailable] = useState<AvailableUpdate | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
+  const [manualCheck, setManualCheck] = useState(false);
   const [keychainNoticeOpen, setKeychainNoticeOpen] = useState(false);
   const [visitNoticeOpen, setVisitNoticeOpen] = useState(false);
   const checkingRef = useRef(false);
@@ -300,7 +310,10 @@ export function useUpdater(): UpdaterController {
       checkingRef.current = true;
       setChecking(true);
       setError(null);
-      if (manual) setDismissed(false);
+      if (manual) {
+        setDismissed(false);
+        setManualCheck(true);
+      }
 
       try {
         const response = await fetch(RELEASE_API, {
@@ -466,6 +479,7 @@ export function useUpdater(): UpdaterController {
     available,
     error,
     dismissed,
+    manualCheck,
     keychainNoticeOpen,
     mobile,
     visitNoticeOpen,

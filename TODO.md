@@ -17,6 +17,11 @@ finished, add it to `CHANGELOG.md` under `[Unreleased]` and tick it off here.
 - [x] **Message subjects and previews are cut off mid-word.** Long subjects end part-way
   through a word, hiding the rest of the subject. Show the full subject, or truncate
   cleanly while keeping the full text available (for example in a tooltip).
+- [ ] **Typing zooms the interface on an iPhone.** Focusing a field zoomed the page in and
+  left the UI at the wrong scale; a two-finger pinch briefly zoomed out before snapping back.
+  The viewport is scale-locked (`maximum-scale=1, user-scalable=no`) and the Swift tab-bar
+  plugin pins the webview's zoom limits to 1.0. Tick this off once an iPhone build has been
+  typed into.
 - [ ] **Linux tiling window managers.** Investigate reports that Arch with Hyprland (and
   similar tiling compositors) can break the app's UI and layout. Check window sizing,
   scale factors and WebKitGTK rendering.
@@ -59,6 +64,44 @@ build steps and the new features in `README.md`. A current macOS build was made 
 2026-11-28 for trying configuration sharing between the laptop and a phone. None has been
 tried on a device yet: Face ID, the local-network prompt, an update prompt, and rotating a
 phone are still unverified. Tick them off once the phone build is used for real.
+
+## Pairing and syncing
+
+- [ ] **A password on pairing.** Sending or receiving a configuration currently trusts any
+  device on the same network that answers the handshake. Require a short password (shown on
+  the sending device, typed on the receiving one, or a code the two compare) before a payload
+  is written or applied, so a shared school Wi-Fi cannot hand someone else the paired device's
+  theme, names or settings.
+- [ ] **Keep paired devices in sync automatically.** Once two devices are paired, push a
+  change from either side instead of sending the configuration by hand each time: colours,
+  theme, display name and picture, renamed classes and teachers, muted classes and not-overdue
+  marks. Decide what wins when both sides changed the same setting, keep the pairing across
+  launches, and make the transport work when the two are not on the same network.
+
+## Ideas for later releases
+
+- [ ] **An Apple Watch companion (later release).** Tauri cannot build for watchOS — there is no
+  WKWebView on the watch and the Rust core does not run there — so this would be a separate
+  native SwiftUI target added to the Xcode project `tauri ios init` generates. Keep it to two
+  screens: the next class (subject, room, time) and counts of overdue work and unread messages,
+  plus an optional complication for the watch face. The watch never holds Daymap credentials:
+  the phone builds a small JSON snapshot (a new Rust command reading the offline cache that
+  already exists) and hands it over with WatchConnectivity, and the watch only renders it.
+  Complications and background refresh add real work on top. Because the target lives in the
+  gitignored `src-tauri/gen/apple` project, its source has to be committed and re-added by a
+  build step, and installing a watch extension through Sideloadly is not a documented path —
+  expect Xcode with your own team, under the same seven-day free-account signing as the phone
+  app.
+- [ ] **A fully web-based version (idea).** The same interface served in a browser rather than
+  bundled as a Tauri app, for a school laptop that installs nothing or a Chromebook. It is not
+  a straight reuse of `dist`: the Rust side goes away, so every request would go from the
+  browser straight to Daymap and depend on Daymap's CORS headers — check that before building
+  anything, since it is the one finding that could rule the whole idea out. The session would
+  need somewhere a browser can keep it (in memory, or an opt-in encrypted IndexedDB store),
+  the `daymap://` sign-in deep link becomes a hosted callback page, the offline cache moves to
+  IndexedDB, downloads go through the browser's own flow, and configuration sharing over UDP
+  and the native tab bar have no equivalent. A read-only dashboard and timetable is the
+  realistic first step; uploads and messages may need a small hosted proxy.
 
 ## Features
 

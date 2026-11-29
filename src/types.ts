@@ -142,6 +142,10 @@ export interface LocalProfile {
   taskGrouping: TaskGrouping;
   /// How much of a message appears in the list.
   messagePreview: MessagePreview;
+  /// Announce a new release with the update banner once, and stay quiet until
+  /// a version newer than the one already announced is published. Off by
+  /// default, so Daymap only mentions updates when asked.
+  updateAlerts: boolean;
   /// Local class names by normalised class name or code (see `classKey`).
   classNames: Record<string, string>;
   /// A short emoji or letter shown beside a class name, by `classKey`.

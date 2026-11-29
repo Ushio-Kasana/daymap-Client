@@ -31,6 +31,11 @@ pub struct AppState {
     pub http: Client,
     pub(crate) auth: Mutex<AuthState>,
     pub(crate) mailbox_sync_running: AtomicBool,
+    /// When this run of the app started. Data saved before it is fetched again
+    /// the first time it is needed, which is what opening the app (or the first
+    /// load of a new day) should do; data saved during this run is served from
+    /// the cache without asking Daymap again.
+    pub(crate) started_at: chrono::DateTime<Utc>,
 }
 
 pub(crate) struct AuthState {
@@ -52,6 +57,7 @@ impl AppState {
                 session: None,
             }),
             mailbox_sync_running: AtomicBool::new(false),
+            started_at: Utc::now(),
         }
     }
 }
@@ -186,7 +192,34 @@ pub async fn open_auth_window(app: AppHandle, state: State<'_, AppState>) -> Res
             .min_inner_size(540.0, 620.0)
             .center();
     }
-    builder
+    // `on_navigation` is a desktop-only callback: Tauri does not implement it on
+    // Android or iOS. On a phone the school's redirect page therefore simply
+    // loads, sits on its own "Loading…" screen, and the app never sees the
+    // sign-in code. Two things fix that, both mobile-only:
+    //
+    //   1. a document-start script that stops the redirect page loading and
+    //      leaves the address with the code in it where it landed, and
+    //   2. a watcher that reads the window's address and finishes sign-in the
+    //      moment it sees that address.
+    //
+    // Together they do what `on_navigation` does on a computer.
+    #[cfg(mobile)]
+    {
+        builder = builder.initialization_script(
+            r#"(() => {
+  const pin = () => {
+    const href = location.href;
+    if (href.indexOf('code=') < 0 && href.indexOf('error=') < 0) return;
+    try { window.stop(); } catch (_) {}
+  };
+  pin();
+  document.addEventListener('DOMContentLoaded', pin);
+  window.addEventListener('load', pin);
+})();"#,
+        );
+    }
+
+    let window = builder
         .on_navigation(move |url| {
             if let Some(callback) = parse_callback(url) {
                 handle_callback(navigation_app.clone(), callback);
@@ -197,6 +230,11 @@ pub async fn open_auth_window(app: AppHandle, state: State<'_, AppState>) -> Res
         })
         .build()
         .map_err(|error| format!("Couldn't open the Daymap sign-in window: {error}"))?;
+
+    #[cfg(mobile)]
+    watch_auth_window(app, window);
+    #[cfg(desktop)]
+    let _ = window;
     Ok(())
 }
 
@@ -306,6 +344,9 @@ pub async fn load_dashboard(
             let _ = cache::save_dashboard(&app, &session.user, &dashboard);
             let (from, to) = crate::api::diary_window();
             let _ = cache::save_dashboard_weeks(&app, &session.user, &dashboard.diary, &from, &to);
+            // Fill in the surrounding weeks and their class overviews while
+            // nothing else is happening, so opening a lesson offline works.
+            crate::prefetch::start(app.clone());
             Ok(dashboard)
         }
         Err(error) => {
@@ -348,6 +389,7 @@ pub async fn load_timetable(
     app: AppHandle,
     from: String,
     to: String,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<DiaryItem>, String> {
     let from_date = parse_timetable_day(&from)?;
@@ -361,6 +403,13 @@ pub async fn load_timetable(
 
     let week = week_start(from_date).format("%Y-%m-%d").to_string();
     let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
+    // A week already saved in this run is handed straight back; only a manual
+    // refresh, a relaunch or a new day asks Daymap again.
+    if !refresh.unwrap_or(false) {
+        if let Some(lessons) = cache::diary_week_fresh(&app, &user, &week, state.started_at) {
+            return Ok(lessons);
+        }
+    }
     let from = from_date.format("%Y-%m-%d").to_string();
     let to = to_date.format("%Y-%m-%d").to_string();
     let http = state.http.clone();
@@ -403,9 +452,15 @@ fn parse_timetable_day(value: &str) -> Result<NaiveDate, String> {
 #[tauri::command]
 pub async fn load_message_folders(
     app: AppHandle,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<MessageFolder>, String> {
     let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
+    if !refresh.unwrap_or(false) {
+        if let Some(folders) = cache::folders_fresh(&app, &user, state.started_at) {
+            return Ok(folders);
+        }
+    }
     let http = state.http.clone();
     let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
@@ -432,10 +487,21 @@ pub async fn load_message_folders(
 pub async fn load_folder_messages(
     app: AppHandle,
     folder_id: String,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::models::DaymapMessage>, String> {
     let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
     let folder_id_for_cache = folder_id.clone();
+    if !refresh.unwrap_or(false) {
+        if let Some(saved) = cache::folder_messages_fresh(
+            &app,
+            &user,
+            &folder_id_for_cache,
+            state.started_at,
+        ) {
+            return Ok(saved);
+        }
+    }
     let http = state.http.clone();
     let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
@@ -618,7 +684,7 @@ pub async fn sync_mailbox(
     result
 }
 
-async fn sync_mailbox_inner(app: &AppHandle, state: &AppState) -> Result<(), String> {
+pub(crate) async fn sync_mailbox_inner(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let user = current_user(state).ok_or_else(|| "You are not signed in.".to_string())?;
     if !cache::mailbox_needs_sync(app, &user) {
         return Ok(());
@@ -648,6 +714,7 @@ async fn sync_mailbox_inner(app: &AppHandle, state: &AppState) -> Result<(), Str
 
 #[tauri::command]
 pub async fn send_new_message(
+    app: AppHandle,
     text: String,
     contact_ids: Vec<i64>,
     attachment_ids: Vec<i64>,
@@ -675,11 +742,19 @@ pub async fn send_new_message(
             .await
         }
     })
-    .await
+    .await?;
+
+    // The sent folder and the inbox have both changed, so their saved pages
+    // are dropped instead of being shown as if nothing had been sent.
+    if let Some(user) = current_user(&state) {
+        let _ = cache::forget_mailbox(&app, &user);
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn send_reply(
+    app: AppHandle,
     text: String,
     message_id: i64,
     attachment_ids: Vec<i64>,
@@ -706,7 +781,13 @@ pub async fn send_reply(
             .await
         }
     })
-    .await
+    .await?;
+
+    // The thread and the inbox changed with the reply.
+    if let Some(user) = current_user(&state) {
+        let _ = cache::forget_mailbox(&app, &user);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -774,13 +855,56 @@ pub fn sign_out(app: AppHandle, state: State<'_, AppState>) {
     close_auth_window(&app);
 }
 
+/// Open a web link in the system browser. The opener plugin is used instead of
+/// spawning a desktop command, because a phone has no shell to spawn: iOS and
+/// Android hand the URL to the system browser through the plugin.
 #[tauri::command]
-pub fn open_external(url: String) -> Result<(), String> {
+pub fn open_external(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+
     let parsed = Url::parse(&url).map_err(|_| "That link is not valid.".to_string())?;
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return Err("Only web links can be opened.".to_string());
     }
-    open::that(parsed.as_str()).map_err(|error| format!("Couldn't open the link: {error}"))
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|error| format!("Couldn't open the link: {error}"))
+}
+
+/// Mobile only: polls the sign-in webview's address until it lands on the
+/// school's redirect, then takes the code out of it. This is the phone's
+/// replacement for `on_navigation`, which Tauri leaves unimplemented there.
+#[cfg(mobile)]
+fn watch_auth_window(app: AppHandle, window: tauri::WebviewWindow) {
+    tauri::async_runtime::spawn(async move {
+        let give_up = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+
+            // A cancel empties `pending`; stop watching rather than keep
+            // reading a window the app no longer wants.
+            let still_wanted = app
+                .state::<AppState>()
+                .auth
+                .lock()
+                .map(|guard| guard.pending.is_some())
+                .unwrap_or(false);
+            if !still_wanted || tokio::time::Instant::now() > give_up {
+                return;
+            }
+            // Closed by the user: nothing will arrive now.
+            if app.get_webview_window(AUTH_WINDOW_LABEL).is_none() {
+                return;
+            }
+
+            if let Ok(url) = window.url() {
+                if let Some(callback) = parse_callback(&url) {
+                    handle_callback(app.clone(), callback);
+                    return;
+                }
+            }
+        }
+    });
 }
 
 fn handle_callback(app: AppHandle, callback: Callback) {
@@ -1021,6 +1145,9 @@ where
             .clone()
             .ok_or_else(|| "You are not signed in.".to_string())?
     };
+    // Counted for as long as this request runs, so the background prefetch
+    // waits instead of adding traffic to something the user is waiting on.
+    let _active = crate::prefetch::ActiveRequest::new();
     let token = valid_token(state, &mut session).await?;
     match operation(session.clone(), token).await {
         Ok(value) => Ok(value),

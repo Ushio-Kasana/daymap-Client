@@ -126,6 +126,9 @@ interface TimetableProps {
   onOpenClass?: (target: ClassTarget) => void;
   profile: LocalProfile;
   onProfileChange: (profile: LocalProfile) => void;
+  /// Changes when the user presses reload, which is the only reason a week
+  /// already saved in this run is fetched again.
+  reloadToken?: number;
 }
 
 export function Timetable({
@@ -134,6 +137,7 @@ export function Timetable({
   onOpenClass,
   profile,
   onProfileChange,
+  reloadToken,
 }: TimetableProps) {
   const [day, setDay] = useState(() => startOfDay(new Date()));
   const narrow = useNarrowScreen();
@@ -154,6 +158,10 @@ export function Timetable({
   const [weekAttempt, setWeekAttempt] = useState(0);
   const fetchedWeeks = useRef<Set<string>>(new Set());
   const prefetchedPrevious = useRef(false);
+  // A reload pressed in the app, or this page's retry, is the only reason a
+  // saved week is asked for again.
+  const appliedReload = useRef(reloadToken ?? 0);
+  const appliedAttempt = useRef(0);
   const canFetchWeeks = isTauri() && !demo;
   const [lessonFiles, setLessonFiles] = useState<Record<number, AssignmentFile[]>>({});
   const [download, setDownload] = useState<DownloadState | null>(null);
@@ -195,7 +203,16 @@ export function Timetable({
   }, [diary]);
 
   useEffect(() => {
-    if (!canFetchWeeks || fetchedWeeks.current.has(selectedWeekKey)) return;
+    if (!canFetchWeeks) return;
+    const force =
+      (reloadToken ?? 0) !== appliedReload.current ||
+      weekAttempt !== appliedAttempt.current;
+    if (force) {
+      appliedReload.current = reloadToken ?? 0;
+      appliedAttempt.current = weekAttempt;
+      fetchedWeeks.current.delete(selectedWeekKey);
+    }
+    if (fetchedWeeks.current.has(selectedWeekKey)) return;
     fetchedWeeks.current.add(selectedWeekKey);
     let cancelled = false;
     const key = selectedWeekKey;
@@ -219,7 +236,11 @@ export function Timetable({
       }
 
       try {
-        const lessons = await invoke<DiaryItem[]>("load_timetable", { from: key, to });
+        const lessons = await invoke<DiaryItem[]>("load_timetable", {
+          from: key,
+          to,
+          refresh: force,
+        });
         if (cancelled) return;
         setWeekError(null);
         setLoadedWeeks((current) => ({ ...current, [key]: lessons }));
@@ -231,7 +252,16 @@ export function Timetable({
     return () => {
       cancelled = true;
     };
-  }, [canFetchWeeks, loadedWeeks, selectedWeek, selectedWeekKey, weekAttempt]);
+  }, [canFetchWeeks, loadedWeeks, reloadToken, selectedWeek, selectedWeekKey, weekAttempt]);
+
+  // Ask the backend to fill in the weeks around this one and each past lesson's
+  // class overview, so attendance, notes and files are saved before they are
+  // opened. It runs in the background, waits for the page to be idle, ignores
+  // repeat calls and does nothing while content caching is off.
+  useEffect(() => {
+    if (!canFetchWeeks) return;
+    void invoke("prefetch_timetable").catch(() => {});
+  }, [canFetchWeeks]);
 
   // Cache the week before the selected one once per visit so stepping back is
   // instant and keeps working without a connection.

@@ -483,11 +483,11 @@ pub async fn fetch_class_note(
 /// Classes are cached under the lesson they were opened from and under their
 /// own name, so a class saved from the timetable still opens offline from a
 /// task's class label.
-fn event_key(event_id: i64) -> String {
+pub(crate) fn event_key(event_id: i64) -> String {
     format!("event:{event_id}")
 }
 
-fn class_key(name: &str, code: Option<&str>) -> String {
+pub(crate) fn class_key(name: &str, code: Option<&str>) -> String {
     format!(
         "class:{}|{}",
         normalize(name),
@@ -501,6 +501,7 @@ pub async fn load_class_overview(
     event_id: Option<i64>,
     class_name: Option<String>,
     class_code: Option<String>,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ClassOverview, String> {
     let http = state.http.clone();
@@ -512,6 +513,13 @@ pub async fn load_class_overview(
         ),
     };
     let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
+    // A class opened already in this run is shown from the cache, with no
+    // request at all; a manual refresh or a new run fetches it again.
+    if !refresh.unwrap_or(false) {
+        if let Some(overview) = cache::class_fresh(&app, &user, &lookup_key, state.started_at) {
+            return Ok(overview);
+        }
+    }
 
     let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
@@ -603,10 +611,16 @@ fn cache_note_bodies(app: AppHandle, notes: Vec<ClassNote>, user: DaymapUser) {
 pub async fn load_class_note(
     app: AppHandle,
     note_id: i64,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let http = state.http.clone();
     let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
+    if !refresh.unwrap_or(false) {
+        if let Some(html) = cache::class_note_fresh(&app, &user, note_id, state.started_at) {
+            return Ok(html);
+        }
+    }
     let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
         async move {
@@ -633,14 +647,22 @@ pub async fn load_class_note(
 /// file list the class overview shows under a lesson, without the lesson plans.
 #[tauri::command]
 pub async fn load_lesson_files(
+    app: AppHandle,
     event_id: i64,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<AssignmentFile>, String> {
     if event_id <= 0 {
         return Err("That lesson is not valid.".to_string());
     }
+    let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
+    if !refresh.unwrap_or(false) {
+        if let Some(files) = cache::lesson_files_fresh(&app, &user, event_id, state.started_at) {
+            return Ok(files);
+        }
+    }
     let http = state.http.clone();
-    with_authenticated(state.inner(), move |session, token| {
+    let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
         async move {
             let portal = PortalClient::new(http, &session.api_base)?;
@@ -657,5 +679,17 @@ pub async fn load_lesson_files(
             Ok(normalize_files(value))
         }
     })
-    .await
+    .await;
+
+    match result {
+        Ok(files) => {
+            let _ = cache::save_lesson_files(&app, &user, event_id, &files);
+            Ok(files)
+        }
+        // A saved list keeps a lesson's files readable without a connection.
+        Err(error) => match cache::lesson_files(&app, &user, event_id) {
+            Some(files) => Ok(files),
+            None => Err(error),
+        },
+    }
 }

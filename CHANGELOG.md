@@ -4,6 +4,111 @@ All notable changes to Daymap Client are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases use
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.2.1] - 2026-11-29
+
+### Added
+
+- **The Android app has its own icon now.** A fresh Android build was installing with Tauri's
+  placeholder logo (the two circles) because `tauri android init` writes that into the generated
+  project and nothing replaced it afterwards. The launcher icons in `src-tauri/icons/android`
+  are the app's own artwork, generated full-bleed at each density, and
+  `scripts/android-icons.sh` copies them into the generated project after `init` — locally and
+  in the Android CI job.
+- **The offline cache now covers the timetable.** A lesson's file list is saved like the rest
+  of a page, every saved entry keeps the date it was obtained, and a background task fills in
+  the gaps: the weeks either side of today, then the class overview for each lesson that has
+  already run — the same request the class panel makes, carrying attendance, notes and files.
+  It runs only while **Cache content** is on, only while signed in, and waits for the app to be
+  idle before each step, so it never competes with a page on screen. The timetable page asks for
+  it when it opens, and a dashboard refresh starts one too.
+
+- **Update alerts are a setting.** Settings → Updates gained an **Update alerts** switch, off
+  by default. With it on, a new release shows the update banner once and then Daymap stays
+  quiet until a version newer than the one already announced is published; the announced
+  version is remembered per Daymap account. With it off, an update is only mentioned when
+  **Check for updates** is pressed, which always shows its result.
+- **Download and install guides.** `docs/which-download.md` says which installer to take on
+  macOS, Windows and Linux (Apple silicon versus Intel, x64 versus ARM64 versus 32-bit, AppImage
+  versus deb versus rpm), `docs/android-install.md` covers installing the APK from the phone or
+  with `adb`, and `docs/iphone-install.md` covers signing the unsigned IPA with Sideloadly and a
+  free Apple ID. The README download table links all three.
+- **A shared configuration says what arrived.** Applying one from another device now reports
+  the class names, icons, teacher names, colours, muted classes and not-overdue tasks it
+  carried, so a set that did not travel is visible instead of silent.
+
+### Changed
+
+- **A phone says what the app is doing at the very top of the screen.** A slim banner under the
+  status bar covers a first load, a reload ("Refreshing 3 of 12 · Week of 24 Nov") and the quiet
+  background caching that fills weeks and classes, so it is visible on every tab. It is part of
+  the layout rather than laid over it: the strip opens by pushing the page down a little, so no
+  line of text is ever hidden underneath it. It takes no taps.
+- **More life in the interface.** Sections fade in as they open, a dialog's backdrop settles while
+  the sheet rises into place, and rows and buttons press in under a tap. All of it sits behind
+  `prefers-reduced-motion`, so a device asking for less movement gets none of it. On an iPhone the
+  glass tab bar was refined too: it lifts in the first time it appears, the tinted pill springs
+  between tabs instead of jumping, the active symbol thickens, and the bar casts a soft shadow so
+  it reads as floating over the page.
+- **Choosing a tab is a slide, not a jump.** Settings/Appearance and Upcoming/Overdue/Completed
+  are one pill that slides to the chosen side while the tab's text changes colour, so the switch
+  reads as movement. On the tasks page the list below arrives with the pill, and it starts from
+  the top of the new filter. A tap on the phone's glass bar now presses only the symbol, which
+  springs back, instead of scaling the whole tab.
+- **Reload fetches everything again, starting with the page on screen.** The reload button now
+  starts a full refresh: the timetable week or the mailbox you are looking at first, then every
+  week and class in one pass and a mailbox sync, each step saved as it arrives. While it runs a
+  bar reports progress — "Refreshing 3 of 12 · Week of 24 Nov" — so what is being cached is
+  visible. The Messages folder list and the open folder now refresh with it too.
+- **A saved page is not requested again.** A timetable week, class overview, lesson file list,
+  task detail, class note or mailbox page that was already saved during this run opens from the
+  cache with no request at all. Daymap is asked again only when the reload button (or a page's
+  Retry) is pressed, when something has never been saved, or on the next launch — and a page
+  saved yesterday is refreshed the first time it is opened on a new day.
+- **A phone opens the release page rather than a desktop installer.** The update banner and
+  its confirmation dialog point at the GitHub release page on iOS and Android; the phone is no
+  longer matched to a DMG, an APK or an IPA to download.
+- **The phone refresh notice is a small pill.** While a refresh runs, a compact label sits at
+  the top of the page instead of a full-width strip that pushed everything down without saying
+  what it was waiting for.
+
+### Fixed
+
+- **Signing in on a phone now finishes.** The sign-in window hands the code back through a
+  navigation callback, and Tauri does not implement that callback on Android or iOS. The phone
+  therefore sat on the school's redirect page — its own "Loading…" screen — and the app never
+  learned the sign-in had happened, so nothing was ever logged in. On a phone the app now keeps
+  the redirect page from loading away and watches the window's address for the school's
+  redirect, finishing sign-in as soon as it appears. A computer takes the same path it always
+  did.
+- **Tapping the phone's tab bar no longer zooms it.** Every update of the bar rebuilt its buttons,
+  which threw away the views the selection pill is pinned to: the pill lost its starting frame and
+  appeared to teleport, and scaling the whole tab made the bar look like it zoomed out and back.
+  The bar is now rebuilt only when the tabs themselves change, counts update in place, and only
+  the symbol answers a tap.
+- **Typing on an iPhone no longer zooms the page.** The interface is a fixed layout, so the
+  viewport is scale-locked (`maximum-scale=1, user-scalable=no`) and the Swift tab-bar plugin
+  pins the webview's zoom limits to 1.0. Focusing a field no longer magnifies the page, and a
+  two-finger pinch can no longer leave the UI at an odd size before it snaps back. Android's
+  WebView honours the same viewport lock.
+- **An uploaded file or a sent message no longer leaves a stale page behind.** Uploading work
+  drops that task's saved detail, and sending a message or reply drops the saved mailbox pages,
+  so the next open asks Daymap instead of showing the copy from before.
+- **The timetable asked Daymap for everything it showed.** Opening a week, a lesson's files or
+  a class panel over a lesson could not fall back to anything, because those responses were
+  never kept. They are cached now, alongside the existing dashboard, week, assignment, class and
+  note entries, and cached entries are pruned by age so a long install keeps a fixed window.
+- **Opening a link failed on a phone.** `open_external` spawned a desktop command, which a
+  phone has no shell for, so **Open release page** in the update dialog ended in an error.
+  Tauri's opener plugin now hands the URL to the system browser on every platform.
+- **A configuration sent from a phone was never found.** A phone announced itself only on
+  255.255.255.255, which iOS drops. Every interface's directed broadcast is announced too, so
+  a computer receives from a phone exactly as the phone receives from a computer.
+- **Muted classes and not-overdue tasks did not travel.** They are kept with the overdue rules
+  rather than the profile, so a shared or exported configuration now carries them and applies
+  both halves together.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
@@ -396,7 +501,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.0
 [0.1.9]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.9
 [0.1.8]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.1.8

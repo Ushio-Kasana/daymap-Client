@@ -611,9 +611,16 @@ pub(crate) fn guess_mime(file_name: &str) -> String {
 pub async fn load_assignment(
     app: AppHandle,
     task_id: i64,
+    refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<AssignmentBundle, String> {
     let user = current_user(&state).ok_or_else(|| "You are not signed in.".to_string())?;
+    // A task already saved in this run opens without another request.
+    if !refresh.unwrap_or(false) {
+        if let Some(bundle) = cache::assignment_fresh(&app, &user, task_id, state.started_at) {
+            return Ok(bundle);
+        }
+    }
     let http = state.http.clone();
     let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
@@ -704,6 +711,7 @@ pub fn open_downloaded_folder(path: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn upload_assignment_file(
+    app: AppHandle,
     task_id: i64,
     path: String,
     mime: Option<String>,
@@ -745,5 +753,12 @@ pub async fn upload_assignment_file(
             .await
         }
     })
-    .await
+    .await?;
+
+    // The task detail now includes this upload, so the saved copy is dropped
+    // rather than shown the next time it is opened.
+    if let Some(user) = current_user(&state) {
+        let _ = cache::forget_assignment(&app, &user, task_id);
+    }
+    Ok(())
 }

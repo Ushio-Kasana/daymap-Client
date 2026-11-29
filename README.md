@@ -26,15 +26,17 @@ A fast, unofficial Daymap client for **macOS, Windows and Linux**, with early bu
 
 Each button opens the latest release. Pick the file for your platform:
 
-| Platform | Files |
-| --- | --- |
-| macOS | `.dmg` — Apple silicon and Intel |
-| Windows | `.exe` installer or `.msi` — x64, ARM64 and 32-bit |
-| Linux | `.AppImage`, `.deb` or `.rpm` — x86_64 and ARM64 |
+| Platform | Files | Guide |
+| --- | --- | --- |
+| macOS | `.dmg` — Apple silicon and Intel | [Which download?](docs/which-download.md) |
+| Windows | `.exe` installer or `.msi` — x64, ARM64 and 32-bit | [Which download?](docs/which-download.md) |
+| Linux | `.AppImage`, `.deb` or `.rpm` — x86_64 and ARM64 | [Which download?](docs/which-download.md) |
+| Android | `.apk` — Android 7.0 and newer | [Android install](docs/android-install.md) |
+| iPhone | `.ipa` — iOS 15.0 and newer, signed on your own computer | [iPhone install](docs/iphone-install.md) |
 
 The iPhone and Android builds are early. They are built from this source and sideloaded for
 testing, so they are not behind the download buttons or in the published installers yet; see
-[Phone builds](#phone-builds).
+[Phone builds](#phone-builds) for how they are built.
 
 ## Release notes
 
@@ -115,7 +117,12 @@ Working today:
   computer, per Daymap account.
 - ✅ A sidebar you can reorder or trim, any page as the one that opens on launch, an icon-only
   mode, and optional overdue and unread badges.
-- ✅ A token-free offline cache, so the last dashboard still opens without a connection.
+- ✅ A token-free offline cache covering the dashboard, timetable weeks, class overviews
+  with attendance, lesson files, tasks, messages and class notes — each saved with the date
+  it was obtained, and filled in ahead of time in the background while nothing else is
+  happening, so a week or a class opens without a connection. Anything already saved in the
+  current run is shown without a request; Daymap is asked again only for the reload button, a
+  page that was never saved, a relaunch, or the first open of a page on a new day.
 - ✅ A sample-data preview mode for looking around without an account.
 - ✅ Early iPhone and Android builds of the same interface: a floating tab bar, one pane at a
   time for Tasks, Messages and Notices, a phone-shaped sign-in page, and swipe-down refresh.
@@ -244,6 +251,11 @@ version, the app offers the matching installer for the current platform. It also
 side for the computer's architecture, so a release carrying several installers offers the one
 built for that machine.
 
+The update banner is governed by an **Update alerts** switch in Settings → Updates, which is off
+by default. With it on, a release is announced once and nothing appears again until a newer
+version is published; the announced version is remembered for each Daymap account. With it off,
+an update is only mentioned when you press **Check for updates**.
+
 Daymap downloads the installer into your Downloads folder and shows byte/percentage progress in
 the update banner and Settings. It checks the file against GitHub's SHA-256 asset digest when one
 is provided. When the download finishes, Daymap opens the installer with the operating system and
@@ -256,7 +268,8 @@ available, Daymap opens the GitHub release page instead.
 
 On an iPhone or an Android phone there is no installer to run, so the app only asks whether to
 open the release page and does so in the browser if you agree. Updating a phone build means
-installing the new build yourself.
+installing the new build yourself. The link is opened through Tauri's opener plugin, which hands
+the URL to the system browser; the `open` crate spawns a desktop command and fails on a phone.
 
 This flow relies on GitHub's HTTPS and release account security. It does not verify an app-level
 update signature, so only run releases published from this repository. GitHub's unauthenticated
@@ -325,7 +338,8 @@ src-tauri/src/
   assignments.rs     task detail, resources, downloads and work uploads
   messages.rs        message folders, threads, contacts, replies, compose and attachments
   updates.rs         update download, progress events, installer launch and app quit
-  cache.rs           account-scoped offline dashboard, mailbox and contact cache
+  cache.rs           account-scoped offline cache: dashboard, weeks, classes, files, mail
+  prefetch.rs        background filling of nearby weeks and class overviews while idle
   touch_id.rs        LocalAuthentication unlock (Touch ID on macOS, Face ID on iOS)
   share.rs           configuration sharing over UDP/TCP on the local network and to a file
   models.rs          bridge models shared with the frontend

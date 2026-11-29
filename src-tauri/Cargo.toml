@@ -1,6 +1,6 @@
 [package]
 name = "daymap-tauri"
-version = "0.2.0"
+version = "0.2.1"
 description = "A fast, unofficial desktop client for Daymap"
 authors = ["Daymap Client contributors"]
 edition = "2021"
@@ -16,6 +16,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# Opening a web link has to go through the plugin: the `open` crate spawns a
+# desktop command, and a phone has no shell to spawn.  tauri-plugin-opener hands
+# the URL to the system browser on every platform, iOS and Android included.
+tauri-plugin-opener = "2"
 tauri-plugin-glass-tabbar = { path = "plugins/glass-tabbar" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -44,6 +48,11 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+
+# Configuration sharing derives each interface's broadcast address with
+# getifaddrs, because iOS refuses a send to 255.255.255.255.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 # LocalAuthentication is the same framework on macOS and iOS, so the biometric
 # unlock is built for both; the iPhone just shows a Face ID prompt instead.

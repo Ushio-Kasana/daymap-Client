@@ -1,9 +1,9 @@
 use crate::models::{
-    AssignmentBundle, ClassOverview, Dashboard, DaymapMessage, DaymapUser, DiaryItem, MessageFolder,
-    MessagePerson,
+    AssignmentBundle, AssignmentFile, ClassOverview, Dashboard, DaymapMessage, DaymapUser,
+    DiaryItem, MessageFolder, MessagePerson,
 };
 use crate::prefs;
-use chrono::{Datelike, Duration as ChronoDuration, NaiveDate};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -19,6 +19,11 @@ const MAILBOX_SYNC_INTERVAL_SECS: i64 = 6 * 60 * 60;
 /// so older classes and notes can safely drop out.
 const MAX_CLASS_OVERVIEWS: usize = 24;
 const MAX_CLASS_NOTES: usize = 240;
+/// One entry per lesson whose file list has been seen, newest kept.
+const MAX_LESSON_FILE_LISTS: usize = 400;
+/// Timetable weeks older than this are dropped as newer ones are saved, so a
+/// long-running install cannot keep a whole year of timetables.
+const KEEP_WEEKS: i64 = 10;
 static CACHE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -44,6 +49,13 @@ struct CachedNote {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct CachedFiles {
+    saved_at: String,
+    files: Vec<AssignmentFile>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct OfflineCache {
     version: u32,
     #[serde(default)]
@@ -52,7 +64,11 @@ struct OfflineCache {
     saved_at: String,
     dashboard: Option<Dashboard>,
     folders: Vec<MessageFolder>,
+    #[serde(default)]
+    folders_saved_at: Option<String>,
     folder_messages: HashMap<String, Vec<DaymapMessage>>,
+    #[serde(default)]
+    folder_messages_saved_at: HashMap<String, String>,
     people: Vec<MessagePerson>,
     thread_people: HashMap<String, Vec<MessagePerson>>,
     mailbox_synced_at: Option<i64>,
@@ -60,10 +76,16 @@ struct OfflineCache {
     diary_weeks: HashMap<String, CachedWeek>,
     #[serde(default)]
     assignments: HashMap<String, AssignmentBundle>,
+    /// When each saved assignment was obtained. Stored beside the bundles so an
+    /// older cache file still loads without them.
+    #[serde(default)]
+    assignment_saved_at: HashMap<String, String>,
     #[serde(default)]
     classes: HashMap<String, CachedClass>,
     #[serde(default)]
     class_notes: HashMap<String, CachedNote>,
+    #[serde(default)]
+    lesson_files: HashMap<String, CachedFiles>,
 }
 
 impl OfflineCache {
@@ -75,14 +97,18 @@ impl OfflineCache {
             saved_at: chrono::Utc::now().to_rfc3339(),
             dashboard: None,
             folders: Vec::new(),
+            folders_saved_at: None,
             folder_messages: HashMap::new(),
+            folder_messages_saved_at: HashMap::new(),
             people: Vec::new(),
             thread_people: HashMap::new(),
             mailbox_synced_at: None,
             diary_weeks: HashMap::new(),
             assignments: HashMap::new(),
+            assignment_saved_at: HashMap::new(),
             classes: HashMap::new(),
             class_notes: HashMap::new(),
+            lesson_files: HashMap::new(),
         }
     }
 }
@@ -119,11 +145,15 @@ fn filter(mut cache: OfflineCache, app: &AppHandle) -> OfflineCache {
     if !settings.content {
         cache.dashboard = None;
         cache.folders.clear();
+        cache.folders_saved_at = None;
         cache.folder_messages.clear();
+        cache.folder_messages_saved_at.clear();
         cache.diary_weeks.clear();
         cache.assignments.clear();
+        cache.assignment_saved_at.clear();
         cache.classes.clear();
         cache.class_notes.clear();
+        cache.lesson_files.clear();
         cache.mailbox_synced_at = None;
     }
     if !settings.contacts {
@@ -181,9 +211,19 @@ pub fn save_diary_week(
         saved_at: chrono::Utc::now().to_rfc3339(),
         lessons: lessons.to_vec(),
     };
+    let today = Local::now().date_naive();
     update(app, user, |cache| {
         cache.diary_weeks.insert(key.clone(), week.clone());
+        prune_weeks(&mut cache.diary_weeks, today);
     })
+}
+
+/// Drops weeks that have fallen out of the saved window.
+fn prune_weeks(weeks: &mut HashMap<String, CachedWeek>, today: NaiveDate) {
+    let cutoff = (today - ChronoDuration::weeks(KEEP_WEEKS))
+        .format("%Y-%m-%d")
+        .to_string();
+    weeks.retain(|key, _| key.as_str() >= cutoff.as_str());
 }
 
 pub fn diary_week(app: &AppHandle, user: &DaymapUser, week_start: &str) -> Option<Vec<DiaryItem>> {
@@ -234,6 +274,7 @@ pub fn save_dashboard_weeks(
     }
 
     let saved_at = chrono::Utc::now().to_rfc3339();
+    let today = Local::now().date_naive();
     update(app, user, |cache| {
         for key in &covered {
             let lessons = groups.remove(key).unwrap_or_default();
@@ -245,6 +286,7 @@ pub fn save_dashboard_weeks(
                 },
             );
         }
+        prune_weeks(&mut cache.diary_weeks, today);
     })
 }
 
@@ -259,10 +301,126 @@ pub fn save_assignment(
     }
     let key = task_id.to_string();
     let bundle = bundle.clone();
+    let saved_at = chrono::Utc::now().to_rfc3339();
     update(app, user, |cache| {
         cache.assignments.insert(key.clone(), bundle.clone());
+        cache.assignment_saved_at.insert(key.clone(), saved_at.clone());
     })
 }
+
+/// Drops a task's saved detail. Uploading work changes it, so the next open
+/// must ask Daymap rather than show the copy from before the upload.
+pub fn forget_assignment(
+    app: &AppHandle,
+    user: &DaymapUser,
+    task_id: i64,
+) -> Result<(), String> {
+    let key = task_id.to_string();
+    update(app, user, |cache| {
+        cache.assignments.remove(&key);
+        cache.assignment_saved_at.remove(&key);
+        // The uploaded file also shows up in its folder, so that listing is
+        // dropped with the task.
+        cache.folders.clear();
+        cache.folders_saved_at = None;
+    })
+}
+
+/// Drops the saved mailbox pages. Sending a message or a reply changes the sent
+/// folder and often the inbox, so neither should be shown from the old copy.
+pub fn forget_mailbox(app: &AppHandle, user: &DaymapUser) -> Result<(), String> {
+    update(app, user, |cache| {
+        cache.folder_messages.clear();
+        cache.folder_messages_saved_at.clear();
+        cache.folders_saved_at = None;
+        cache.mailbox_synced_at = None;
+    })
+}
+
+/// Whether a saved entry can be served without asking Daymap again.
+///
+/// It has to have been obtained during this run of the app and on today's date.
+/// Opening a page again in the same run costs nothing, while reopening the app,
+/// or leaving it open past midnight, refreshes the page the first time it is
+/// needed.
+pub fn fresh(saved_at: &str, started_at: DateTime<Utc>) -> bool {
+    let Ok(saved) = DateTime::parse_from_rfc3339(saved_at) else {
+        return false;
+    };
+    let saved = saved.with_timezone(&Utc);
+    saved >= started_at
+        && saved.with_timezone(&Local).date_naive() == Local::now().date_naive()
+}
+
+pub fn diary_week_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    week_start: &str,
+    started_at: DateTime<Utc>,
+) -> Option<Vec<DiaryItem>> {
+    let cache = read(app, user);
+    let week = cache.diary_weeks.get(week_start)?;
+    fresh(&week.saved_at, started_at).then(|| week.lessons.clone())
+}
+
+pub fn class_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    key: &str,
+    started_at: DateTime<Utc>,
+) -> Option<ClassOverview> {
+    let cache = read(app, user);
+    let entry = cache.classes.get(key)?;
+    if !fresh(&entry.saved_at, started_at) {
+        return None;
+    }
+    // Saved during this run, so the panel shows ordinary data rather than the
+    // offline badge.
+    Some(ClassOverview {
+        offline: false,
+        fetched_at: entry.saved_at.clone(),
+        ..entry.overview.clone()
+    })
+}
+
+pub fn lesson_files_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    event_id: i64,
+    started_at: DateTime<Utc>,
+) -> Option<Vec<AssignmentFile>> {
+    let cache = read(app, user);
+    let entry = cache.lesson_files.get(&event_id.to_string())?;
+    fresh(&entry.saved_at, started_at).then(|| entry.files.clone())
+}
+
+pub fn assignment_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    task_id: i64,
+    started_at: DateTime<Utc>,
+) -> Option<AssignmentBundle> {
+    let cache = read(app, user);
+    let key = task_id.to_string();
+    let saved_at = cache.assignment_saved_at.get(&key)?;
+    if !fresh(saved_at, started_at) {
+        return None;
+    }
+    cache.assignments.get(&key).cloned()
+}
+
+pub fn class_note_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    note_id: i64,
+    started_at: DateTime<Utc>,
+) -> Option<String> {
+    let cache = read(app, user);
+    let entry = cache.class_notes.get(&note_id.to_string())?;
+    fresh(&entry.saved_at, started_at).then(|| entry.html.clone())
+}
+
+
 
 pub fn assignment(app: &AppHandle, user: &DaymapUser, task_id: i64) -> Option<AssignmentBundle> {
     read(app, user).assignments.get(&task_id.to_string()).cloned()
@@ -332,6 +490,48 @@ pub fn class_note(app: &AppHandle, user: &DaymapUser, note_id: i64) -> Option<St
         .map(|note| note.html.clone())
 }
 
+/// The files attached to one lesson, as the timetable asks for them. An empty
+/// list is saved too, so a lesson without attachments is not asked for again
+/// while offline.
+pub fn save_lesson_files(
+    app: &AppHandle,
+    user: &DaymapUser,
+    event_id: i64,
+    files: &[AssignmentFile],
+) -> Result<(), String> {
+    if !prefs::content_enabled(app) {
+        return Ok(());
+    }
+    let entry = CachedFiles {
+        saved_at: chrono::Utc::now().to_rfc3339(),
+        files: files.to_vec(),
+    };
+    let key = event_id.to_string();
+    update(app, user, |cache| {
+        cache.lesson_files.insert(key.clone(), entry.clone());
+        trim(&mut cache.lesson_files, MAX_LESSON_FILE_LISTS, |list| {
+            list.saved_at.clone()
+        });
+    })
+}
+
+pub fn lesson_files(
+    app: &AppHandle,
+    user: &DaymapUser,
+    event_id: i64,
+) -> Option<Vec<AssignmentFile>> {
+    read(app, user)
+        .lesson_files
+        .get(&event_id.to_string())
+        .map(|entry| entry.files.clone())
+}
+
+/// Whether this lesson's class overview is already saved, so the background
+/// prefetch can skip it instead of asking Daymap again.
+pub fn has_class(app: &AppHandle, user: &DaymapUser, key: &str) -> bool {
+    read(app, user).classes.contains_key(key)
+}
+
 /// Clears the parts of the saved cache the user has just switched off. These
 /// settings live outside the cache file, so this works without a session.
 pub fn apply_cache_settings(app: &AppHandle) -> Result<(), String> {
@@ -399,8 +599,10 @@ pub fn save_folders(
         return Ok(());
     }
     let folders = folders.to_vec();
+    let saved_at = chrono::Utc::now().to_rfc3339();
     update(app, user, |cache| {
         cache.folders = folders.clone();
+        cache.folders_saved_at = Some(saved_at.clone());
     })
 }
 
@@ -427,9 +629,39 @@ pub fn save_folder_messages(
     }
     let folder_id = folder_id.to_string();
     let messages = messages.to_vec();
+    let saved_at = chrono::Utc::now().to_rfc3339();
     update(app, user, |cache| {
         cache.folder_messages.insert(folder_id.clone(), messages.clone());
+        cache
+            .folder_messages_saved_at
+            .insert(folder_id.clone(), saved_at.clone());
     })
+}
+
+/// The folder list saved in this run, so opening Messages asks for nothing.
+pub fn folders_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    started_at: DateTime<Utc>,
+) -> Option<Vec<MessageFolder>> {
+    let cache = read(app, user);
+    let saved_at = cache.folders_saved_at.as_deref()?;
+    fresh(saved_at, started_at).then(|| cache.folders.clone())
+}
+
+/// One folder's messages saved in this run.
+pub fn folder_messages_fresh(
+    app: &AppHandle,
+    user: &DaymapUser,
+    folder_id: &str,
+    started_at: DateTime<Utc>,
+) -> Option<Vec<DaymapMessage>> {
+    let cache = read(app, user);
+    let saved_at = cache.folder_messages_saved_at.get(folder_id)?;
+    if !fresh(saved_at, started_at) {
+        return None;
+    }
+    cache.folder_messages.get(folder_id).cloned()
 }
 
 pub fn thread_people(

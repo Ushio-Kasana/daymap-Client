@@ -33,6 +33,10 @@ import { classTint, displayName } from "./dates";
 // other accounts' profiles alone.
 
 const STORAGE_PREFIX = "daymap.localProfile.v1:";
+/// The version whose update banner has already been shown for an account. It is
+/// kept apart from the profile so clearing or importing a profile cannot cause
+/// the same release to be announced again.
+const ALERT_PREFIX = "daymap.updateAlert.v1:";
 
 /// The colours offered for avatars and message senders. They are fixed so a
 /// saved colour always resolves, including in the signed-out preview.
@@ -118,6 +122,7 @@ export function emptyLocalProfile(): LocalProfile {
     taskSort: "due",
     taskGrouping: "date",
     messagePreview: "full",
+    updateAlerts: false,
     classNames: {},
     classIcons: {},
     teacherNames: {},
@@ -437,6 +442,7 @@ export function sanitizeLocalProfile(value: unknown): LocalProfile {
     taskSort: oneOf(record.taskSort, TASK_SORT_OPTIONS, "due"),
     taskGrouping: oneOf(record.taskGrouping, TASK_GROUP_OPTIONS, "date"),
     messagePreview: oneOf(record.messagePreview, MESSAGE_PREVIEW_OPTIONS, "full"),
+    updateAlerts: record.updateAlerts === true,
     classNames: cleanTextMap(record.classNames, 300, 40),
     classIcons: cleanTextMap(record.classIcons, 300, 8),
     teacherNames: cleanTextMap(record.teacherNames, 300, 40),
@@ -479,6 +485,42 @@ export function saveLocalProfile(
     );
   } catch {
     // Storage may be unavailable; the current session still shows the change.
+  }
+}
+
+/// The version already announced on this device, so a release is only brought
+/// up once. An empty string means nothing has been announced yet.
+export function loadAlertedVersion(
+  user?: DaymapUser | null,
+  demo = false,
+): string {
+  if (demo) return "";
+  const key = profileKey(user);
+  if (!key) return "";
+  try {
+    return (localStorage.getItem(ALERT_PREFIX + key) ?? "").trim();
+  } catch {
+    // Unreadable storage just means nothing was announced yet.
+    return "";
+  }
+}
+
+export function saveAlertedVersion(
+  user: DaymapUser | null | undefined,
+  demo: boolean,
+  version: string,
+): void {
+  if (demo) return;
+  const key = profileKey(user);
+  if (!key) return;
+  try {
+    if (version.trim()) {
+      localStorage.setItem(ALERT_PREFIX + key, version.trim().slice(0, 40));
+    } else {
+      localStorage.removeItem(ALERT_PREFIX + key);
+    }
+  } catch {
+    // Storage may be unavailable; the session still behaves the same way.
   }
 }
 
