@@ -5,6 +5,11 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  /* The Appearance text size is a `zoom` on this element. A percentage height and
+     the floating tab bar do not both scale with it, so the shell divides the
+     viewport by the zoom and the bar clearance is multiplied back up. */
+  --ui-zoom: 1;
+  --bar-scale: 1;
   --bg: #f2f4f9;
   --panel: #ffffff;
   --panel-soft: #f7f8fc;
@@ -894,15 +899,15 @@ code {
 
 /* App chrome */
 
-/* Filling the window uses `height: 100%`, never `100vh`. The interface scale
-   in Appearance is a `zoom` on the root element, and WebKit lays viewport units
-   out before that zoom is applied: at Small text the shell came out 6% short
-   and left a bare strip along the bottom of the window. A percentage resolves
-   against the zoomed root, so it fills the window at every text size. */
+/* The Appearance text size is a `zoom` on the root element, so the shell's
+   height comes out a few percent short of the window at Small text and a few
+   percent long at Extra large. Anything that must sit on the window's bottom
+   edge — the phone tab bar, the reply strip — is therefore positioned fixed
+   rather than laid out at the end of the shell. */
 .app-shell {
   position: relative;
-  display: grid;
   height: 100%;
+  display: grid;
   grid-template-columns: 238px minmax(0, 1fr);
   overflow: hidden;
   isolation: isolate;
@@ -4588,6 +4593,167 @@ button.message-row:active {
   flex: none;
 }
 
+/* The extension badge beside a file name. The colour comes from the file's
+   type in Appearance, so the box and the text share one tint. */
+.file-type-badge {
+  display: inline-flex;
+  flex: none;
+  min-width: 34px;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border: 1px solid;
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+.link-chip .file-type-badge {
+  min-width: 28px;
+  padding: 1px 4px;
+  font-size: 7.5px;
+}
+
+.class-file-copy .file-type-badge {
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+.file-preview {
+  display: flex;
+  flex-direction: column;
+  margin: 12px 0 6px;
+  padding: 10px 12px 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(127, 127, 127, 0.06);
+}
+
+.file-preview-label {
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+}
+
+.file-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+}
+
+.file-preview-row:first-of-type {
+  border-top: none;
+}
+
+.file-preview-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-preview-action {
+  flex: none;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.file-colour-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-colour-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+
+.file-colour-row:first-child {
+  border-top: none;
+}
+
+.file-colour-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.file-colour-copy strong {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.file-colour-copy span {
+  color: var(--muted);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.file-colour-input {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.file-colour-input::-webkit-color-swatch-wrapper {
+  padding: 2px;
+}
+
+.file-colour-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+
+.file-colour-remove {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.file-colour-remove:hover {
+  color: var(--text);
+}
+
+.file-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.file-add-row .local-name-input {
+  flex: 1;
+  min-width: 90px;
+}
+
 .assignment-empty {
   margin: 6px 0 0;
   font-size: 11px;
@@ -5439,11 +5605,16 @@ html[data-density="compact"] .message-row {
    WebKit, where the percentage and the zoom were both applied. */
 html[data-text-size="small"] {
   zoom: 0.94;
+  --ui-zoom: 0.94;
 }
+
+
 
 html[data-text-size="large"] {
   zoom: 1.06;
+  --ui-zoom: 1.06;
 }
+
 
 html[data-reduce-motion] *,
 html[data-reduce-motion] *::before,
@@ -6079,22 +6250,24 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
   /* Overview: the four counts share one card instead of four tall cards. */
 
   .overview {
-    padding: 16px 14px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px);
+    padding: 16px 14px calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px) * var(--bar-scale));
   }
 
   .settings-page {
-    padding: 18px 14px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px);
+    padding: 18px 14px calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px) * var(--bar-scale));
   }
 
   .app-shell .message-list-scroll,
   .app-shell .notice-list-scroll {
-    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 26px);
+    padding-bottom: calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 26px) * var(--bar-scale));
   }
 
   .app-shell .tasks-layout .task-detail-panel,
   .app-shell .messages-layout .message-detail-panel,
   .app-shell .notices-layout .message-detail-panel {
-    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px);
+    padding-bottom: calc(
+      (var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px) * var(--bar-scale)
+    );
   }
 
   .page-heading h2 {
@@ -6190,7 +6363,7 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
   }
 
   .tasks-layout .task-list-scroll {
-    padding: 4px 8px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 76px);
+    padding: 4px 8px calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 76px) * var(--bar-scale));
   }
 
   .tasks-layout .task-detail-panel {
@@ -6225,7 +6398,7 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
     position: fixed;
     z-index: 30;
     right: 10px;
-    bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 24px);
+    bottom: calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 24px) * var(--bar-scale));
     left: 10px;
     margin: 0;
     border: 1px solid var(--border-strong);
@@ -6326,7 +6499,7 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
   /* Timetable: a little more room for the day. */
 
   .timetable {
-    padding: 13px 14px calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px);
+    padding: 13px 14px calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px) * var(--bar-scale));
   }
 
   .day-chip {
@@ -6514,7 +6687,9 @@ html[data-font="dyslexia"] {
 
 html[data-text-size="xlarge"] {
   zoom: 1.12;
+  --ui-zoom: 1.12;
 }
+
 
 /* ---------------------------------------------------------------------------
    Phone polish: type sizes and controls
@@ -6973,7 +7148,7 @@ html[data-text-size="xlarge"] {
     right: 0;
     bottom: 0;
     left: 0;
-    height: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 14px);
+    height: calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 14px) * var(--bar-scale));
     background: linear-gradient(
       to top,
       color-mix(in srgb, var(--bg) 94%, transparent),
@@ -7125,7 +7300,9 @@ html[data-text-size="xlarge"] {
      it the send button ended up behind the floating navigation. */
   .reply-composer {
     background-color: var(--bg);
-    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px);
+    padding-bottom: calc(
+      (var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px) * var(--bar-scale)
+    );
   }
 }
 
@@ -7250,7 +7427,7 @@ html[data-text-size="xlarge"] {
   .notices-layout .message-detail-panel {
     display: flex;
     flex-direction: column;
-    padding-bottom: calc(var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 6px);
+    padding-bottom: calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 6px) * var(--bar-scale));
   }
 
   /* The back pill sits above the message, so the message itself takes the rest
@@ -7270,6 +7447,31 @@ html[data-text-size="xlarge"] {
   /* A slim frosted reply strip: no "Reply" heading, a two-line box, then one
      row with Attach files on the left and Send Reply on the right. Glass
      rather than a white band, so it reads as part of the page. */
+  /* The strip is pinned to the window, not to the panel: the panel's own height
+     drifts a few percent with the text size, which is what left the box 65px
+     above the tab bar at Small. The clearance is the same sum the bar itself
+     uses, so the gap holds at every size. */
+  .messages-layout .reply-composer,
+  .notices-layout .reply-composer {
+    position: fixed;
+    z-index: 21;
+    right: 0;
+    left: 0;
+    bottom: calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 18px) * var(--bar-scale));
+  }
+
+  /* The strip no longer sits in the panel, so the panel stops reserving the
+     bar's height and the message scrolls clear of the strip instead. */
+  .app-shell .messages-layout .message-detail-panel,
+  .app-shell .notices-layout .message-detail-panel {
+    padding-bottom: 0;
+  }
+
+  .messages-layout .message-detail-scroll,
+  .notices-layout .message-detail-scroll {
+    padding-bottom: 124px;
+  }
+
   .reply-composer {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -7424,6 +7626,13 @@ html[data-text-size="xlarge"] {
 
 /* On iOS the tab bar is drawn natively in Liquid Glass by the Swift plugin, so
    the CSS bar is hidden. The page padding still reserves the bar's height. */
+/* iOS draws the tab bar natively, in fixed points: it does not grow or shrink
+   with the page zoom, so the clearance under a page has to keep the same
+   physical size at every text size. */
+html[data-native-tabbar] {
+  --bar-scale: calc(1 / var(--ui-zoom));
+}
+
 html[data-native-tabbar] .app-shell > .sidebar {
   display: none;
 }

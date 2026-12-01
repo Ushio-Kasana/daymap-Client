@@ -856,6 +856,8 @@ pub fn sign_out(app: AppHandle, state: State<'_, AppState>) {
     }
     delete_session();
     clear_session_marker(&app);
+    // The school picture belongs to the account that just left.
+    crate::photo::forget(&app);
     close_auth_window(&app);
 }
 

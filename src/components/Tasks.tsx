@@ -45,6 +45,7 @@ import type {
 import { useNarrowScreen } from "../useNarrowScreen";
 import type { OverviewOpen } from "./Overview";
 import { ColourSwatches } from "./ColourSwatches";
+import { FileTypeBadge } from "./FileTypeBadge";
 
 type TaskFilter = TaskFilterId;
 
@@ -476,8 +477,11 @@ function TaskDetail({
       const destination = await saveDialog({ defaultPath: file.name, title: "Save file" });
       if (!destination) return;
       setDownloadingId(file.id);
-      await invoke("download_assignment_file", { fileId: file.id, destination });
-      setActionMessage(`Saved ${file.name}`);
+      const saved = await invoke<string>("download_assignment_file", {
+        fileId: file.id,
+        destination,
+      });
+      setActionMessage(`Saved ${saved.split(/[\\/]/).pop() || file.name}`);
     } catch (cause) {
       setActionError(errorText(cause));
     } finally {
@@ -634,6 +638,7 @@ function TaskDetail({
           title="RESOURCES"
           files={assignment.resources}
           busyId={downloadingId}
+          profile={profile}
           onAction={(file) => void download(file)}
         />
       )}
@@ -657,7 +662,12 @@ function TaskDetail({
           {assignment.work.length === 0 ? (
             <p className="assignment-empty">No work uploaded</p>
           ) : (
-            <FileList files={assignment.work} busyId={downloadingId} onAction={(file) => void download(file)} />
+            <FileList
+              files={assignment.work}
+              busyId={downloadingId}
+              profile={profile}
+              onAction={(file) => void download(file)}
+            />
           )}
         </section>
       )}
@@ -667,6 +677,7 @@ function TaskDetail({
           title="RESULTS"
           files={assignment.results ?? []}
           busyId={downloadingId}
+          profile={profile}
           onAction={(file) => void download(file)}
         />
       )}
@@ -798,11 +809,13 @@ function FileCard({
   title,
   files,
   busyId,
+  profile,
   onAction,
 }: {
   title: string;
   files: AssignmentFile[];
   busyId: number | null;
+  profile: LocalProfile;
   onAction: (file: AssignmentFile) => void;
 }) {
   return (
@@ -810,7 +823,7 @@ function FileCard({
       <header className="file-card-head">
         <h4>{title}</h4>
       </header>
-      <FileList files={files} busyId={busyId} onAction={onAction} />
+      <FileList files={files} busyId={busyId} profile={profile} onAction={onAction} />
     </section>
   );
 }
@@ -818,19 +831,24 @@ function FileCard({
 function FileList({
   files,
   busyId,
+  profile,
   onAction,
 }: {
   files: AssignmentFile[];
   busyId: number | null;
+  profile: LocalProfile;
   onAction: (file: AssignmentFile) => void;
 }) {
   return (
     <div className="file-list">
       {files.map((file, index) => (
         <div className="file-row" key={`${file.id ?? file.name}-${index}`}>
-          <span className="file-icon">
-            <Icon name="book" size={14} />
-          </span>
+          <FileTypeBadge
+            name={file.name}
+            fileId={file.id}
+            extension={file.extension}
+            profile={profile}
+          />
           <span className="file-copy">
             <span className="file-name">{file.name}</span>
             {file.description ? (

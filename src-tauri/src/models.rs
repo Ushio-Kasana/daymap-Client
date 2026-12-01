@@ -17,6 +17,24 @@ pub struct DaymapUser {
     pub firstname: Option<String>,
     #[serde(default, alias = "Surname")]
     pub surname: Option<String>,
+    /// A link to the account's picture, when Daymap sends one with the user.
+    /// The mobile API's own field names are not documented, so every likely
+    /// spelling is accepted and a missing one is simply `None`.
+    #[serde(
+        default,
+        alias = "PhotoURL",
+        alias = "PhotoUrl",
+        alias = "Photo",
+        alias = "ImageURL",
+        alias = "ImageUrl",
+        alias = "Image",
+        alias = "AvatarURL",
+        alias = "AvatarUrl",
+        alias = "Avatar",
+        alias = "ProfilePhotoURL",
+        alias = "ProfileImageUrl"
+    )]
+    pub photo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +153,9 @@ pub struct AssignmentFile {
     pub description: Option<String>,
     pub modified: Option<String>,
     pub external_url: Option<String>,
+    /// The file's type when Daymap sends one with the list, such as `docx`.
+    #[serde(default)]
+    pub extension: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

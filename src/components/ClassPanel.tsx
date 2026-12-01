@@ -20,6 +20,7 @@ import {
 } from "../dates";
 import { Icon } from "../icons";
 import { classIconFor, classNameFor, classTintFor } from "../localProfile";
+import { FileTypeBadge } from "./FileTypeBadge";
 import type {
   AssessmentTask,
   AssignmentFile,
@@ -176,7 +177,7 @@ export function ClassPanel({
                 </p>
               )}
 
-              <ClassNotes notes={overview.notes} files={overview.files} />
+              <ClassNotes notes={overview.notes} files={overview.files} profile={profile} />
 
               <section className="class-section">
                 <h4>TASKS</h4>
@@ -227,7 +228,15 @@ function AttendanceStat({ attendance }: { attendance: ClassAttendance }) {
   );
 }
 
-function ClassNotes({ notes, files }: { notes: ClassNote[]; files: ClassFile[] }) {
+function ClassNotes({
+  notes,
+  files,
+  profile,
+}: {
+  notes: ClassNote[];
+  files: ClassFile[];
+  profile: LocalProfile;
+}) {
   // The newest note is the one the class opens on: it starts expanded, so its
   // text and the files uploaded with it are visible without a click.
   const latest = notes[0] ?? null;
@@ -320,7 +329,7 @@ function ClassNotes({ notes, files }: { notes: ClassNote[]; files: ClassFile[] }
             </div>
             {lessonFiles.length > 0 && (
               <div className="class-note-files">
-                <ClassFileList files={lessonFiles} />
+                <ClassFileList files={lessonFiles} profile={profile} />
               </div>
             )}
           </>
@@ -368,7 +377,7 @@ function ClassNotes({ notes, files }: { notes: ClassNote[]; files: ClassFile[] }
           {otherFiles.length > 0 && (
             <div className="class-other-files">
               <span className="class-file-label">OTHER FILES</span>
-              <ClassFileList files={otherFiles} />
+              <ClassFileList files={otherFiles} profile={profile} />
             </div>
           )}
         </>
@@ -377,7 +386,13 @@ function ClassNotes({ notes, files }: { notes: ClassNote[]; files: ClassFile[] }
   );
 }
 
-function ClassFileList({ files }: { files: ClassFile[] }) {
+function ClassFileList({
+  files,
+  profile,
+}: {
+  files: ClassFile[];
+  profile: LocalProfile;
+}) {
   const [downloading, setDownloading] = useState<number | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -390,8 +405,11 @@ function ClassFileList({ files }: { files: ClassFile[] }) {
       const destination = await saveDialog({ defaultPath: file.name, title: "Save file" });
       if (!destination) return;
       setDownloading(file.id);
-      await invoke("download_assignment_file", { fileId: file.id, destination });
-      setSaved(file.name);
+      const saved = await invoke<string>("download_assignment_file", {
+        fileId: file.id,
+        destination,
+      });
+      setSaved(saved.split(/[\\/]/).pop() || file.name);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -415,7 +433,15 @@ function ClassFileList({ files }: { files: ClassFile[] }) {
               key={`${entry.eventId}-${file.id ?? file.name}`}
             >
               <span className="class-file-copy">
-                <strong>{file.name}</strong>
+                <strong>
+                  <FileTypeBadge
+                    name={file.name}
+                    fileId={file.id}
+                    extension={file.extension}
+                    profile={profile}
+                  />
+                  {file.name}
+                </strong>
                 {meta && <small>{meta}</small>}
               </span>
               {file.id != null ? (

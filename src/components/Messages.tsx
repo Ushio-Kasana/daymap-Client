@@ -26,6 +26,7 @@ import type {
 import { useNarrowScreen } from "../useNarrowScreen";
 import type { OverviewOpen } from "./Overview";
 import { ColourSwatches } from "./ColourSwatches";
+import { FileTypeBadge } from "./FileTypeBadge";
 import { SenderLabel } from "./SenderLabel";
 
 const DEFAULT_FOLDERS: MessageFolder[] = [
@@ -440,6 +441,7 @@ export function Messages({
       {composing && (
         <ComposeModal
           demo={demo}
+          profile={profile}
           initialRecipients={composeRecipients}
           onClose={closeCompose}
           onSent={() => {
@@ -685,6 +687,7 @@ export function MessageDetail({
             </button>
             {attachments.map((file) => (
               <span key={file.id} className="attachment-chip">
+                {profile && <FileTypeBadge name={file.name} profile={profile} />}
                 {file.name}
                 <button
                   type="button"
@@ -725,11 +728,13 @@ export function MessageDetail({
 
 function ComposeModal({
   demo,
+  profile,
   initialRecipients,
   onClose,
   onSent,
 }: {
   demo: boolean;
+  profile?: LocalProfile;
   initialRecipients: MessagePerson[];
   onClose: () => void;
   onSent: () => void;
@@ -960,6 +965,7 @@ function ComposeModal({
             </button>
             {attachments.map((file) => (
               <span key={file.id} className="attachment-chip">
+                {profile && <FileTypeBadge name={file.name} profile={profile} />}
                 {file.name}
                 <button
                   type="button"

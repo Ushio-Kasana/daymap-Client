@@ -200,6 +200,20 @@ IPA. Leave `release_tag` empty for test artifacts, or set it to a version tag to
 flat installers and the phone builds to a release using the matching `CHANGELOG.md` section as
 the release body. Branch and tag pushes do not trigger a build.
 
+### Linux desktops and tiling window managers
+
+The window can now be tiled down to 560×480. That is below the 840 px desktop breakpoint, so a
+narrow tile gets the compact layout by design instead of a cut-off desktop one. If the window
+comes up blank or paints black under a Wayland compositor such as Hyprland or Sway, the cause
+is WebKitGTK's DMA-BUF renderer rather than Daymap; start it with
+
+```bash
+WEBKIT_DISABLE_DMABUF_RENDERER=1 daymap
+```
+
+and, if it still misbehaves, add `WEBKIT_DISABLE_COMPOSITING_MODE=1` as well. Both are
+WebKitGTK switches, so they also work in the `.desktop` file's `Exec=` line.
+
 ### Phone builds
 
 iPhone and Android come from the same `src-tauri` project. `src-tauri/gen/apple` and
@@ -213,6 +227,10 @@ npx tauri ios init
 cd src-tauri && CI=true npx tauri ios build --ci --no-sign \
   --config '{"bundle":{"iOS":{"developmentTeam":"<TEAM_ID>"}}}'
 ```
+
+`tauri ios init` fills the generated project with Tauri's placeholder two-circle logo, and
+nothing in the build replaces it, so run `bash scripts/ios-icons.sh` from the repository root
+after `init` (the workflow does the same) or the IPA installs with the default icon.
 
 That writes an unsigned `src-tauri/gen/apple/build/arm64/Daymap.ipa` without needing an Apple
 account. The IPA only installs once it is signed, so add your Apple ID (or a provisioning
@@ -384,6 +402,10 @@ Verified locally on macOS:
 
 Not verified here:
 
+- The Daymap profile picture. Daymap has no documented picture route, so the app checks the
+  account record for a link and then a handful of likely mobile API routes; whether a school
+  answers any of them is unknown until a live account tries it. The switch, the local-picture
+  override and the cached copy are independent of that route and work either way.
 - Message attachments end to end: the upload uses Daymap's SAS flow, but the exact purpose name
   and attachment field are inferred and need a live send to confirm.
 - A complete assignment upload from start to finish (the fix for the task detail response has

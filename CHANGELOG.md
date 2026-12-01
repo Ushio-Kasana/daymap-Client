@@ -6,6 +6,62 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-01
+
+### Added
+
+- **Your school picture, if you want it.** Daymap asks the signed-in account for its photo once,
+  keeps it in the app's own data folder and shows it in the sidebar, the phone header and
+  Settings in place of the initials. The **Local profile** card in Appearance has the switch:
+  off uses the initials and stops the picture being requested at all. **Load picture** and
+  **Refresh** sit beside it, and a picture chosen on this computer still wins. The picture is
+  the one Daymap Mobile shows: the app asks the same `student/Photo` route with the signed-in
+  student's id, and a link from the account record or the contact record is the fallback. A
+  school that has no picture set keeps the initials, and the row says so.
+- **File badges on message attachments.** The coloured extension badge now sits on the files
+  attached to a reply or a new message, not only on task and class files.
+- **Every file shows what kind it is.** Files listed under a task, in the timetable and on a
+  class page now carry a small rounded badge with their extension in it — PDF, DOCX, XLSX,
+  JPG, MP3, MP4, ZIP and so on. Each kind of file has its own colour, so a list reads at a
+  glance instead of every row carrying the same book icon. Daymap lists a file by its title
+  and sends no usable type with it, so a name without an extension has the file's own opening
+  bytes read once — they say DOCX, PDF, JPG, ZIP and so on even when the transfer calls itself
+  `application/octet-stream` — and the row keeps that badge for the rest of the session. Only
+  a file whose first bytes match nothing still shows a neutral FILE badge.
+- **File type colours in Appearance.** A new **File types** card sets the colour of each kind —
+  documents, spreadsheets, presentations, PDFs, pictures, audio, video, archives and code and
+  data — and can give a single extension such as PSD or AI a colour of its own. The card has a
+  live preview of the badges as they appear in a file list, updating with every pick, and
+  **Reset colours** restores the defaults. The colours stay on this computer and travel with a
+  paired device or an exported configuration.
+
+### Changed
+
+- **Smaller minimum window.** The window can be tiled to 560×480 rather than 860×560, so a
+  half- or quarter-screen tile on a Linux desktop or a narrow Mac window gets the compact
+  layout instead of being refused. The README has a short Linux note on the WebKitGTK
+  compositing switches to try if a tiling compositor paints the window blank.
+
+### Fixed
+
+- **The iPhone build shows the app's own icon again.** `tauri ios init` writes Tauri's
+  placeholder two-circle logo into the generated Xcode project, and nothing in the build put
+  the app's artwork back, so a freshly built IPA installed with the default icon. The new
+  `scripts/ios-icons.sh` copies the committed icon set in `src-tauri/icons/ios` over the
+  generated one, and the iOS workflow job runs it right after `init`, so every release build
+  carries the real icon.
+- **The reply box sits on the tab bar at every text size.** At Small text on a phone the reply
+  strip floated well above the floating tab bar, and at Extra large it slipped behind it. The
+  text size is a `zoom` on the page, so the message panel's height came out a few percent
+  either side of the window and the strip moved with it. The strip is now pinned to the window
+  with the same clearance the bar itself uses, so the gap holds at every size.
+- **A downloaded file keeps its extension.** Daymap sometimes lists a file without one, so the
+  save dialog offered a name like `Game` and the file landed in Downloads with no extension and
+  no app willing to open it. The app now saves `Game.zip` instead, using the name Daymap sends
+  with the file, its content type, or the type its opening bytes give away — never overwriting
+  a file that is already there.
+  The saved note and the timetable popup show the name the file was actually given.
+
 ## [0.2.2] - 2026-11-29
 
 > **The Android build may work on some phones but not others.** No Android device is confirmed
@@ -557,7 +613,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.3
 [0.2.2]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.2
 [0.2.1]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.0

@@ -327,6 +327,9 @@ jobs:
           set -euo pipefail
           cd src-tauri
           CI=true npx tauri ios init --ci
+          # init writes Tauri's placeholder app icon; this puts the app's own
+          # artwork into the generated project before xcodebuild runs.
+          bash ../scripts/ios-icons.sh
           if [ -n "${APPLE_TEAM_ID:-}" ]; then
             CI=true npx tauri ios build --ci --no-sign \
               --config "{\"bundle\":{\"iOS\":{\"developmentTeam\":\"$APPLE_TEAM_ID\"}}}"

@@ -94,6 +94,7 @@ export function emptyLocalProfile(): LocalProfile {
     displayName: "",
     avatarColour: "",
     avatarImage: "",
+    useDaymapPhoto: true,
     theme: "",
     customTheme: cloneCustomTheme(CUSTOM_THEME_DEFAULTS),
     background: "",
@@ -129,6 +130,7 @@ export function emptyLocalProfile(): LocalProfile {
     senderColours: {},
     classColours: {},
     taskColours: {},
+    fileTypeColours: {},
   };
 }
 
@@ -399,6 +401,21 @@ export function sanitizeLocalProfile(value: unknown): LocalProfile {
     }
   }
 
+  // File badge colours are keyed by a type group ("document") or by one
+  // extension ("psd"), so only short lowercase words are kept.
+  const fileTypeColours: Record<string, string> = {};
+  if (record.fileTypeColours && typeof record.fileTypeColours === "object") {
+    for (const [key, colour] of Object.entries(
+      record.fileTypeColours as Record<string, unknown>,
+    ).slice(0, 200)) {
+      const label = key.trim().toLowerCase().replace(/^\./, "");
+      const cleaned = cleanColour(colour);
+      if (/^(?:7z|[a-z][a-z0-9]{0,11})$/.test(label) && cleaned) {
+        fileTypeColours[label] = cleaned;
+      }
+    }
+  }
+
   const background = isBackground(record.background) ? record.background : "";
   const backgroundImage = cleanBackgroundImage(record.backgroundImage);
   const theme = isTheme(record.theme) ? record.theme : "";
@@ -414,6 +431,7 @@ export function sanitizeLocalProfile(value: unknown): LocalProfile {
         : "",
     avatarColour: cleanColour(record.avatarColour),
     avatarImage: cleanAvatarImage(record.avatarImage),
+    useDaymapPhoto: record.useDaymapPhoto !== false,
     theme: usableTheme,
     customTheme: cleanCustomTheme(record.customTheme),
     background,
@@ -449,6 +467,7 @@ export function sanitizeLocalProfile(value: unknown): LocalProfile {
     senderColours,
     classColours,
     taskColours,
+    fileTypeColours,
   };
 }
 
@@ -530,6 +549,18 @@ export function localDisplayName(
   profile: LocalProfile,
 ): string {
   return profile.displayName.trim() || displayName(user);
+}
+
+/// The picture to show for the account: a picture chosen on this device first,
+/// then the school's own picture when that is switched on. Empty means the
+/// initials stand in, on whatever colour is set.
+export function avatarSource(
+  profile: LocalProfile,
+  daymapPhoto?: string | null,
+): string {
+  if (profile.avatarImage) return profile.avatarImage;
+  if (profile.useDaymapPhoto && daymapPhoto) return daymapPhoto;
+  return "";
 }
 
 export function localInitials(

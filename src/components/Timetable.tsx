@@ -37,6 +37,7 @@ import type {
 } from "../types";
 import { useNarrowScreen } from "../useNarrowScreen";
 import { ColourSwatches } from "./ColourSwatches";
+import { FileTypeBadge } from "./FileTypeBadge";
 
 type ViewMode = "day" | "week";
 
@@ -396,8 +397,11 @@ export function Timetable({
         },
       );
       try {
-        await invoke("download_assignment_file", { fileId: file.id, destination });
-        setSavedFile({ path: destination, name: file.name });
+        const saved = await invoke<string>("download_assignment_file", {
+          fileId: file.id,
+          destination,
+        });
+        setSavedFile({ path: saved, name: saved.split(/[\\/]/).pop() || file.name });
       } finally {
         stop();
       }
@@ -962,7 +966,12 @@ function LessonRow({
                   disabled={busy}
                   onClick={() => file.id != null && onDownload(file)}
                 >
-                  <Icon name="download" size={12} />
+                  <FileTypeBadge
+                    name={file.name}
+                    fileId={file.id}
+                    extension={file.extension}
+                    profile={profile}
+                  />
                   <span>{file.name}</span>
                   {busy && (
                     <small>

@@ -18,6 +18,7 @@ import {
 } from "../pairing";
 import { schoolLabel, taskIsOverdue, updatedLabel } from "../dates";
 import {
+  avatarSource,
   loadAlertedVersion,
   loadLocalProfile,
   localDisplayName,
@@ -130,6 +131,39 @@ export function AppShell({
   const [localProfile, setLocalProfile] = useState<LocalProfile>(() =>
     loadLocalProfile(user, demo),
   );
+  // The school picture is fetched once per launch (and on Refresh) and kept by
+  // the backend, so the avatar never shows initials and then swaps a moment
+  // later. Nothing is requested while the picture is switched off.
+  const [daymapPhoto, setDaymapPhoto] = useState("");
+  const [photoStatus, setPhotoStatus] = useState<
+    "idle" | "loading" | "ready" | "missing"
+  >("idle");
+  const loadDaymapPhoto = useCallback(
+    async (refresh = false) => {
+      if (!isTauri() || demo) return;
+      setPhotoStatus("loading");
+      try {
+        const photo = await invoke<string>("load_profile_photo", { refresh });
+        setDaymapPhoto(photo);
+        setPhotoStatus("ready");
+      } catch {
+        setDaymapPhoto("");
+        setPhotoStatus("missing");
+      }
+    },
+    [demo],
+  );
+  useEffect(() => {
+    if (!localProfile.useDaymapPhoto) {
+      setDaymapPhoto("");
+      setPhotoStatus("idle");
+      if (isTauri() && !demo) {
+        void invoke("forget_profile_photo").catch(() => undefined);
+      }
+      return;
+    }
+    void loadDaymapPhoto();
+  }, [localProfile.useDaymapPhoto, loadDaymapPhoto]);
 
   const openClass = useCallback((target: ClassTarget) => {
     setClassTarget(target);
@@ -584,6 +618,8 @@ export function AppShell({
       ? "Refreshing…"
       : null;
 
+  const avatarPhoto = avatarSource(localProfile, daymapPhoto);
+
   return (
     <div className={`app-shell ${backgroundClass}`}>
       {backgroundPhoto && (
@@ -610,8 +646,8 @@ export function AppShell({
                 : undefined
             }
           >
-            {localProfile.avatarImage ? (
-              <img className="avatar-photo" src={localProfile.avatarImage} alt="" />
+            {avatarPhoto ? (
+              <img className="avatar-photo" src={avatarPhoto} alt="" />
             ) : (
               localInitials(user, localProfile)
             )}
@@ -850,8 +886,8 @@ export function AppShell({
                       }
                       title={accountName}
                     >
-                      {localProfile.avatarImage ? (
-                        <img className="avatar-photo" src={localProfile.avatarImage} alt="" />
+                      {avatarPhoto ? (
+                        <img className="avatar-photo" src={avatarPhoto} alt="" />
                       ) : (
                         localInitials(user, localProfile)
                       )}
@@ -913,6 +949,9 @@ export function AppShell({
               onLocalProfileChange={changeLocalProfile}
               messages={dashboard?.messages ?? []}
               diary={dashboard?.diary ?? []}
+              daymapPhoto={daymapPhoto}
+              photoStatus={photoStatus}
+              onRefreshPhoto={() => void loadDaymapPhoto(true)}
             />
           )}
         </main>

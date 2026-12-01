@@ -402,12 +402,58 @@ pub(crate) fn normalize_files(value: Value) -> Vec<AssignmentFile> {
         Some(AssignmentFile {
             id: file_id,
             name,
+            extension: extension_from_item(&item),
             description: field_string(&item, &["Description", "description"]),
             modified: field_string(&item, &["Modified", "ModifiedDate", "modified"]),
             external_url,
         })
     })
     .collect()
+}
+
+/// The type a file list entry carries, when it carries one at all. `Name` is
+/// usually a title without an extension, so the rest of the entry is checked
+/// for a type, a file name or a content type.
+fn extension_from_item(item: &Value) -> Option<String> {
+    for key in [
+        "Extension",
+        "extension",
+        "FileExtension",
+        "fileExtension",
+        "ContentType",
+        "contentType",
+        "MimeType",
+        "mimeType",
+        "FileName",
+        "fileName",
+        "OriginalFileName",
+        "originalFileName",
+        "StoragePath",
+        "storagePath",
+    ] {
+        let Some(value) = field_string(item, &[key]) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        // A content type such as "application/pdf; charset=binary".
+        let media_type = value.split(';').next().unwrap_or("").trim().to_lowercase();
+        if media_type.contains('/') {
+            if let Some(extension) = extension_for_mime(&media_type) {
+                return Some(extension);
+            }
+        }
+        if let Some(extension) = file_extension(value) {
+            return Some(extension);
+        }
+        // A bare extension: "docx" or ".docx".
+        if let Some(extension) = file_extension(&format!("file.{value}")) {
+            return Some(extension);
+        }
+    }
+    None
 }
 
 /// Progress event for a file the user asked to download.
@@ -421,6 +467,16 @@ struct DownloadProgress {
     total: Option<u64>,
 }
 
+/// What the server reported about a file, so a destination that arrived
+/// without an extension can be saved with its real type.
+struct DownloadedFile {
+    name: String,
+    mime: String,
+    /// The first bytes of the file, kept so its type can be recognised from
+    /// them when the headers name nothing.
+    head: Vec<u8>,
+}
+
 /// Streams a file to disk so the timetable can show byte progress, instead of
 /// holding the whole response in memory until it finishes.
 async fn fetch_file_to_path(
@@ -430,7 +486,7 @@ async fn fetch_file_to_path(
     token: &str,
     file_id: i64,
     destination: &std::path::Path,
-) -> Result<(), MessageError> {
+) -> Result<DownloadedFile, MessageError> {
     use tauri::Emitter;
     use tokio::io::AsyncWriteExt;
 
@@ -453,11 +509,19 @@ async fn fetch_file_to_path(
         )));
     }
 
+    let name = header_text(&response, "content-disposition")
+        .and_then(|value| filename_from_disposition(&value))
+        .unwrap_or_default();
+    let mime = header_text(&response, "content-type")
+        .map(|value| value.split(';').next().unwrap_or("").trim().to_lowercase())
+        .unwrap_or_default();
+
     let total = response.content_length().filter(|size| *size > 0);
     let mut file = tokio::fs::File::create(destination)
         .await
         .map_err(|error| failure(format!("Couldn't save the file: {error}")))?;
     let mut downloaded = 0u64;
+    let mut head: Vec<u8> = Vec::with_capacity(HINT_BYTES);
     let _ = app.emit(DOWNLOAD_EVENT, DownloadProgress { file_id, downloaded, total });
 
     while let Some(chunk) = response
@@ -468,6 +532,10 @@ async fn fetch_file_to_path(
         file.write_all(&chunk)
             .await
             .map_err(|error| failure(format!("Couldn't save the file: {error}")))?;
+        if head.len() < HINT_BYTES {
+            let room = HINT_BYTES - head.len();
+            head.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
         downloaded += chunk.len() as u64;
         let _ = app.emit(DOWNLOAD_EVENT, DownloadProgress { file_id, downloaded, total });
     }
@@ -477,7 +545,156 @@ async fn fetch_file_to_path(
     if downloaded == 0 {
         return Err(failure("Daymap returned an empty file."));
     }
-    Ok(())
+    Ok(DownloadedFile { name, mime, head })
+}
+
+fn header_text(response: &reqwest::Response, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// The file name a `Content-Disposition` header suggests, including the
+/// percent-encoded `filename*` form.
+fn filename_from_disposition(value: &str) -> Option<String> {
+    let lower = value.to_lowercase();
+    if let Some(index) = lower.find("filename*=") {
+        let rest = &value[index + "filename*=".len()..];
+        let encoded = rest.split(';').next().unwrap_or("").trim();
+        // The charset and language come before the name: UTF-8''name.zip
+        let encoded = encoded.splitn(3, '\'').nth(2).unwrap_or(encoded);
+        let name = percent_decode(encoded);
+        if !name.trim().is_empty() {
+            return Some(name.trim().to_string());
+        }
+    }
+    if let Some(index) = lower.find("filename=") {
+        let rest = &value[index + "filename=".len()..];
+        let name = rest.split(';').next().unwrap_or("").trim();
+        let name = name.trim_matches('"').trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> String {
+    fn hex(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[index + 1]), hex(bytes[index + 2])) {
+                decoded.push(high * 16 + low);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).to_string()
+}
+
+/// The extension at the end of a file name, when it looks like one. Bare
+/// numbers are turned down so "Game 1.2" is not read as a file type.
+fn file_extension(name: &str) -> Option<String> {
+    let base = name.rsplit(['/', '\\']).next()?;
+    let (_, extension) = base.rsplit_once('.')?;
+    let extension = extension.trim().to_lowercase();
+    let valid = if extension == "7z" {
+        true
+    } else {
+        extension.len() <= 12
+            && extension.starts_with(|first: char| first.is_ascii_alphabetic())
+            && extension.chars().all(|value| value.is_ascii_alphanumeric())
+    };
+    valid.then_some(extension)
+}
+
+/// The usual extension for a content type, for when the server sends neither a
+/// name nor a useful one.
+fn extension_for_mime(mime: &str) -> Option<String> {
+    let extension = match mime.trim().to_lowercase().as_str() {
+        "application/pdf" => "pdf",
+        "application/msword" => "doc",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.ms-excel" => "xls",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.ms-powerpoint" => "ppt",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        "application/zip" | "application/x-zip-compressed" => "zip",
+        "application/vnd.rar" | "application/x-rar-compressed" => "rar",
+        "application/x-7z-compressed" => "7z",
+        "application/x-tar" => "tar",
+        "text/plain" => "txt",
+        "text/csv" => "csv",
+        "text/html" => "html",
+        "application/json" => "json",
+        "application/rtf" => "rtf",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/heic" | "image/heif" => "heic",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "audio/mpeg" => "mp3",
+        "audio/wav" | "audio/x-wav" => "wav",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        _ => return None,
+    };
+    Some(extension.to_string())
+}
+
+/// Gives a saved file the type the server reported when the user's chosen name
+/// has none, so a downloaded "Game" becomes "Game.zip". A name already taken
+/// is left alone: the new name gets a number instead.
+fn save_with_type(path: &std::path::Path, file: &DownloadedFile) -> std::path::PathBuf {
+    if path.extension().is_some() {
+        return path.to_path_buf();
+    }
+    let extension = file_extension(&file.name)
+        .or_else(|| sniff_extension(&file.head).map(str::to_string))
+        .or_else(|| extension_for_mime(&file.mime));
+    let Some(extension) = extension else {
+        return path.to_path_buf();
+    };
+    let stem = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if stem.is_empty() {
+        return path.to_path_buf();
+    }
+    let folder = path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let mut candidate = path.with_extension(&extension);
+    let mut index = 1;
+    while candidate.exists() {
+        candidate = folder.join(format!("{stem} ({index}).{extension}"));
+        index += 1;
+    }
+    // Renaming can fail on a read-only folder; the file is still saved where
+    // the user asked, so that is not worth failing the download over.
+    if std::fs::rename(path, &candidate).is_err() {
+        return path.to_path_buf();
+    }
+    candidate
 }
 
 /// Uploads student work through Daymap's SAS flow: ask Daymap for a
@@ -660,7 +877,7 @@ pub async fn download_assignment_file(
     file_id: i64,
     destination: String,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     if destination.trim().is_empty() {
         return Err("Choose where to save the file first.".to_string());
     }
@@ -675,11 +892,187 @@ pub async fn download_assignment_file(
         }
     })
     .await;
-    if result.is_err() {
-        // Don't leave a half-written file behind after a failed download.
-        let _ = std::fs::remove_file(&destination);
+    match result {
+        Ok(file) => {
+            let saved = save_with_type(&std::path::PathBuf::from(&destination), &file);
+            Ok(saved.to_string_lossy().to_string())
+        }
+        Err(error) => {
+            // Don't leave a half-written file behind after a failed download.
+            let _ = std::fs::remove_file(&destination);
+            Err(error)
+        }
     }
-    result
+}
+
+/// Reads a file's real type without downloading it, so a row Daymap listed
+/// without an extension can still show its badge.
+#[tauri::command]
+pub async fn file_extension_hint(
+    file_id: i64,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let http = state.http.clone();
+    let extension: Result<String, String> = with_authenticated(state.inner(), move |session, token| {
+        let http = http.clone();
+        async move { hint_file_extension(&http, &session.api_base, &token, file_id).await }
+    })
+    .await;
+    extension
+}
+
+/// The first bytes of a file, and no more: enough to recognise its type
+/// without downloading it.
+const HINT_BYTES: usize = 8192;
+
+async fn hint_file_extension(
+    http: &Client,
+    api_base: &str,
+    token: &str,
+    file_id: i64,
+) -> Result<String, MessageError> {
+    let portal = PortalClient::new(http.clone(), api_base)?;
+    let url = portal.url(&format!("/lms/api/files/file/{file_id}"))?;
+    // A range request keeps this to one small response; a server that ignores
+    // it still only has the first chunk read before the connection is dropped.
+    let mut response = portal
+        .http
+        .get(url)
+        .bearer_auth(token)
+        .header(reqwest::header::RANGE, format!("bytes=0-{}", HINT_BYTES - 1))
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|_| failure("Couldn't reach Daymap."))?;
+    if response.status().as_u16() == 401 {
+        return Err(MessageError::Unauthorized);
+    }
+    if !response.status().is_success() && response.status().as_u16() != 206 {
+        return Err(failure("Daymap didn't answer for that file."));
+    }
+
+    let from_name = header_text(&response, "content-disposition")
+        .and_then(|value| filename_from_disposition(&value))
+        .and_then(|name| file_extension(&name));
+    let from_type = header_text(&response, "content-type")
+        .map(|value| value.split(';').next().unwrap_or("").trim().to_lowercase())
+        .and_then(|mime| extension_for_mime(&mime));
+    let from_url = response
+        .url()
+        .path_segments()
+        .and_then(|segments| segments.last())
+        .and_then(file_extension);
+
+    let mut head: Vec<u8> = Vec::with_capacity(HINT_BYTES);
+    while head.len() < HINT_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let room = HINT_BYTES - head.len();
+                head.extend_from_slice(&chunk[..chunk.len().min(room)]);
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+    // The rest of the file is not wanted; letting go of the response closes the
+    // connection instead of finishing the download.
+    drop(response);
+
+    if let Some(extension) = from_name {
+        return Ok(extension);
+    }
+    // The bytes themselves are the most reliable answer: Daymap's own headers
+    // carry no file name or send `application/octet-stream`.
+    if let Some(extension) = sniff_extension(&head) {
+        return Ok(extension.to_string());
+    }
+    if let Some(extension) = from_type {
+        return Ok(extension);
+    }
+    Ok(from_url.unwrap_or_default())
+}
+
+/// The type a file announces in its opening bytes. Office files are zip
+/// archives, so their part names separate docx, xlsx and pptx from a plain zip.
+fn sniff_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"%PDF") {
+        return Some("pdf");
+    }
+    if bytes.starts_with(b"PK\x03\x04") {
+        if contains_bytes(bytes, b"word/") {
+            return Some("docx");
+        }
+        if contains_bytes(bytes, b"xl/") {
+            return Some("xlsx");
+        }
+        if contains_bytes(bytes, b"ppt/") {
+            return Some("pptx");
+        }
+        return Some("zip");
+    }
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("jpg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.starts_with(b"BM") {
+        return Some("bmp");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" {
+        return match &bytes[8..12] {
+            b"WEBP" => Some("webp"),
+            b"WAVE" => Some("wav"),
+            b"AVI " => Some("avi"),
+            _ => None,
+        };
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return match &bytes[8..12] {
+            b"qt  " => Some("mov"),
+            b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"msf1" => Some("heic"),
+            b"avif" => Some("avif"),
+            b"M4A " | b"M4B " => Some("m4a"),
+            _ => Some("mp4"),
+        };
+    }
+    if bytes.starts_with(b"OggS") {
+        return Some("ogg");
+    }
+    if bytes.starts_with(b"fLaC") {
+        return Some("flac");
+    }
+    if bytes.starts_with(b"ID3") {
+        return Some("mp3");
+    }
+    if bytes.len() > 1 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0 {
+        return Some("mp3");
+    }
+    if bytes.starts_with(b"Rar!") {
+        return Some("rar");
+    }
+    if bytes.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) {
+        return Some("7z");
+    }
+    if bytes.starts_with(&[0x1F, 0x8B]) {
+        return Some("gz");
+    }
+    if bytes.len() > 262 && &bytes[257..262] == b"ustar" {
+        return Some("tar");
+    }
+    if bytes.starts_with(b"SQLite format 3") {
+        return Some("sqlite");
+    }
+    None
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
 }
 
 /// Opens a file the user just downloaded, from the completion popup.

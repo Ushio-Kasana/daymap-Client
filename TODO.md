@@ -24,7 +24,9 @@ finished, add it to `CHANGELOG.md` under `[Unreleased]` and tick it off here.
   typed into.
 - [ ] **Linux tiling window managers.** Investigate reports that Arch with Hyprland (and
   similar tiling compositors) can break the app's UI and layout. Check window sizing,
-  scale factors and WebKitGTK rendering.
+  scale factors and WebKitGTK rendering. Safeguards added 2026-11-30: the minimum window is
+  560×480 so a tile can be narrow, and the README lists the WebKitGTK switches to try for a
+  blank or black window. Still untested on a tiling compositor.
 
 ## Builds and platform support
 
@@ -39,19 +41,21 @@ finished, add it to `CHANGELOG.md` under `[Unreleased]` and tick it off here.
 
 ## Phone and mobile (2026-11-28)
 
-- [ ] **Updates on an iPhone.** The app never installs an update on a phone. When a
+- [x] **Updates on an iPhone.** The app never installs an update on a phone. When a
   newer release exists, ask whether to open the download page and, if the answer is yes,
   take the user there. Do not explain how to sideload — anyone running the phone build
-  already does that.
+  already does that. Confirmed working on an iPhone, 2026-11-30.
 - [ ] **Android APK.** Build a test APK so the Android side can be tried before the
   mobile release; iOS is the only mobile target that has been exercised so far.
-- [ ] **Face ID instead of Touch ID on an iPhone.** The unlock switch says "Require
+- [x] **Face ID instead of Touch ID on an iPhone.** The unlock switch says "Require
   Touch ID" on a phone, where the device offers Face ID. Name the biometric the device
-  actually has, prompt with it, and keep the saved session in the iOS keychain.
-- [ ] **Share configuration between devices.** From one device, **Send config** scans the
+  actually has, prompt with it, and keep the saved session in the iOS keychain. Confirmed
+  working, 2026-11-30.
+- [x] **Share configuration between devices.** From one device, **Send config** scans the
   local network; on the other, **Receive config** picks it up and asks before applying.
   The theme, colours, class and teacher names, display name and picture travel; nothing
-  from Daymap itself does. Works between phones and laptops alike.
+  from Daymap itself does. Works between phones and laptops alike. Confirmed between a Mac
+  and an iPhone, 2026-11-30.
 - [ ] **Export and import configuration as a file.** The same payload as a `.json` file,
   for devices that aren't on the same network.
 - [ ] **Landscape phone uses the laptop layout.** A phone on its side has a
@@ -60,23 +64,21 @@ finished, add it to `CHANGELOG.md` under `[Unreleased]` and tick it off here.
 
 All six are implemented and build (`npm run build`, `cargo check`, the iOS IPA and the
 Android APK), and they are written up under `[Unreleased]` in `CHANGELOG.md`, with the phone
-build steps and the new features in `README.md`. A current macOS build was made on
-2026-11-28 for trying configuration sharing between the laptop and a phone. None has been
-tried on a device yet: Face ID, the local-network prompt, an update prompt, and rotating a
-phone are still unverified. Tick them off once the phone build is used for real.
+build steps and the new features in `README.md`. Confirmed on an iPhone by the user on
+2026-11-30: the update prompt, Face ID and configuration sharing (so the local-network
+prompt is answered). Still untested: export/import as a file, the landscape layout, and
+Android on a device.
 
 ## Pairing and syncing
 
-- [ ] **A password on pairing.** Sending or receiving a configuration currently trusts any
-  device on the same network that answers the handshake. Require a short password (shown on
-  the sending device, typed on the receiving one, or a code the two compare) before a payload
-  is written or applied, so a shared school Wi-Fi cannot hand someone else the paired device's
-  theme, names or settings.
-- [ ] **Keep paired devices in sync automatically.** Once two devices are paired, push a
-  change from either side instead of sending the configuration by hand each time: colours,
-  theme, display name and picture, renamed classes and teachers, muted classes and not-overdue
-  marks. Decide what wins when both sides changed the same setting, keep the pairing across
-  launches, and make the transport work when the two are not on the same network.
+- [x] **A password on pairing.** The shipped pairing uses six digits shown on one device and
+  typed on the other, matched by hash so only the two that agree are linked. Confirmed
+  working between a Mac and an iPhone, 2026-11-30.
+- [x] **Keep paired devices in sync automatically.** Shipped in 0.2.2: a paired device
+  announces its newest configuration and the other applies it, with the older revision losing
+  when both changed the same setting. Confirmed by the user, 2026-11-30 — colours, names,
+  profiles and configuration all arrive. The transport still needs both devices on the same
+  network; that part is unsolved by design.
 
 ## Ideas for later releases
 
@@ -113,13 +115,20 @@ phone are still unverified. Tick them off once the phone build is used for real.
   the timetable currently opens an external browser and can require an EdPass login. Download
   it through Daymap instead, with a progress bar. When it finishes, show a popup with options
   to open the downloaded file or its folder, plus a close button.
-- [ ] Per-sender colour customisation for messages, so messages from specific people can
+- [x] **File type badges.** Every file row in Tasks, the timetable, a class page and the
+  attachment chips in Messages shows a coloured badge with its extension, with per-type colours
+  and a live preview in Appearance. A name with no extension has the file's own opening bytes
+  read once to find one.
+- [x] Per-sender colour customisation for messages, so messages from specific people can
   be colour-tagged.
-- [ ] Colour customisation for assignments.
-- [ ] A custom local display name in Settings that overrides the name Daymap returns.
-- [ ] Show the account's Daymap profile image in place of the initials, with a Settings toggle
+- [x] Colour customisation for assignments.
+- [x] A custom local display name in Settings that overrides the name Daymap returns.
+- [x] Show the account's Daymap profile image in place of the initials, with a Settings toggle
   to enable or disable it. When disabled, use initials and do not fetch or cache the image.
-- [ ] Locally stored custom profiles in the client.
+  Built 2026-11-30; the route was then confirmed from a signed-in Daymap Mobile session and is
+  what the app asks (`student/Photo?studentId=`, bearer token plus DaymapClientId header).
+  Confirmed working in the macOS build, 2026-11-30.
+- [x] Locally stored custom profiles in the client.
 - [x] Overdue-work management: mute overdue notifications for a specific class
   (including classes the user is no longer in) and mark assignments as not
   overdue, so false positives such as written Maths and English work can be

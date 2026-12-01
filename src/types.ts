@@ -87,6 +87,9 @@ export interface LocalProfile {
   avatarColour: string;
   /// A small data URL from a picture on this device. Empty uses initials.
   avatarImage: string;
+  /// Load this account's school picture from Daymap and show it in place of
+  /// the initials. Off stops the picture being requested at all.
+  useDaymapPhoto: boolean;
   /// Theme preset id; empty follows the operating system. `"custom"` uses
   /// `customTheme`.
   theme: string;
@@ -159,6 +162,9 @@ export interface LocalProfile {
   classColours: Record<string, string>;
   /// Per-assignment colours by task id. These win over the class colour.
   taskColours: Record<string, string>;
+  /// File badge colours, by file type group (see `FILE_TYPE_GROUPS`) or by a
+  /// single extension the user added.
+  fileTypeColours: Record<string, string>;
 }
 
 export interface DaymapMessage {
@@ -224,6 +230,8 @@ export interface LessonLink {
 export interface AssignmentFile {
   id: number | null;
   name: string;
+  /// The type Daymap sent with the list, when it sent one (e.g. "docx").
+  extension?: string | null;
   description?: string | null;
   modified?: string | null;
   externalUrl?: string | null;

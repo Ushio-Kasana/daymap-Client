@@ -30,6 +30,7 @@ import { Icon, type IconName } from "../icons";
 import {
   MAIN_SECTIONS,
   OVERVIEW_STAT_OPTIONS,
+  avatarSource,
   classKey,
   emptyLocalProfile,
   isDefaultLocalProfile,
@@ -80,6 +81,15 @@ import { readBackgroundImage, readProfilePhoto } from "../profilePhoto";
 import { installHint, type UpdaterController } from "../updater";
 import { useNarrowScreen } from "../useNarrowScreen";
 import { ColourSwatches } from "./ColourSwatches";
+import { FileTypePill } from "./FileTypeBadge";
+import {
+  FILE_TYPE_GROUPS,
+  FILE_TYPE_PREVIEW_NAMES,
+  customFileExtensions,
+  fileTypeFor,
+  normalizeExtension,
+  withFileTypeColour,
+} from "../fileTypes";
 
 const SECTION_META: Record<MainSection, { label: string; icon: IconName }> = {
   overview: { label: "Overview", icon: "overview" },
@@ -175,6 +185,10 @@ interface SettingsProps {
   onLocalProfileChange: (profile: LocalProfile) => void;
   messages: DaymapMessage[];
   diary: DiaryItem[];
+  /// The school picture the shell loaded for this account, if it managed to.
+  daymapPhoto?: string;
+  photoStatus?: "idle" | "loading" | "ready" | "missing";
+  onRefreshPhoto?: () => void;
 }
 
 export function Settings({
@@ -195,7 +209,13 @@ export function Settings({
   onLocalProfileChange,
   messages,
   diary,
+  daymapPhoto = "",
+  photoStatus = "idle",
+  onRefreshPhoto,
 }: SettingsProps) {
+  // A picture chosen on this device wins; otherwise the school's picture is
+  // used while it is switched on.
+  const accountPhoto = avatarSource(localProfile, daymapPhoto);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [confirmClearCache, setConfirmClearCache] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
@@ -252,6 +272,23 @@ export function Settings({
     localProfile.gradientPresets,
   );
   const [presetName, setPresetName] = useState("");
+  const [fileExtensionDraft, setFileExtensionDraft] = useState("");
+  const customExtensions = customFileExtensions(localProfile);
+  const customFileColours = Object.keys(localProfile.fileTypeColours ?? {}).length;
+  const addFileExtension = () => {
+    const extension = normalizeExtension(fileExtensionDraft);
+    setFileExtensionDraft("");
+    if (!extension) return;
+    // Anything already in a group is coloured with that group's row.
+    if (FILE_TYPE_GROUPS.some((group) => group.extensions.includes(extension))) return;
+    onLocalProfileChange(
+      withFileTypeColour(
+        localProfile,
+        extension,
+        fileTypeFor(localProfile, `file.${extension}`).colour,
+      ),
+    );
+  };
   const updateGradient = (next: CustomTheme) => {
     if (activePresetId) {
       onLocalProfileChange({
@@ -968,8 +1005,8 @@ export function Settings({
                 : undefined
             }
           >
-            {localProfile.avatarImage ? (
-              <img className="avatar-photo" src={localProfile.avatarImage} alt="" />
+            {accountPhoto ? (
+              <img className="avatar-photo" src={accountPhoto} alt="" />
             ) : (
               localInitials(user, localProfile)
             )}
@@ -1562,6 +1599,146 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
+          <span>File types</span>
+          {customFileColours > 0 && <span>{customFileColours} CUSTOM</span>}
+        </div>
+        <p className="settings-copy">
+          Files in Tasks, the timetable and a class page carry a small badge with their
+          extension, and each kind of file has a colour of its own. Pick a colour and the
+          preview below changes straight away.
+        </p>
+        <div className="file-preview" aria-label="File badge preview">
+          <span className="file-preview-label">PREVIEW</span>
+          {FILE_TYPE_PREVIEW_NAMES.map((name) => (
+            <div className="file-preview-row" key={name}>
+              <FileTypePill type={fileTypeFor(localProfile, name)} />
+              <span className="file-preview-name">{name}</span>
+              <span className="file-preview-action">Download</span>
+            </div>
+          ))}
+        </div>
+        <div className="file-colour-list">
+          {FILE_TYPE_GROUPS.map((group) => {
+            const type = fileTypeFor(localProfile, `file.${group.extensions[0]}`);
+            return (
+              <label className="file-colour-row" key={group.id}>
+                <FileTypePill type={type} />
+                <span className="file-colour-copy">
+                  <strong>{group.label}</strong>
+                  <span>
+                    {group.extensions
+                      .slice(0, 6)
+                      .map((extension) => extension.toUpperCase())
+                      .join(" · ")}
+                    {group.extensions.length > 6
+                      ? ` +${group.extensions.length - 6}`
+                      : ""}
+                  </span>
+                </span>
+                <input
+                  type="color"
+                  className="file-colour-input"
+                  value={type.colour}
+                  aria-label={`${group.label} colour`}
+                  onChange={(event) =>
+                    onLocalProfileChange(
+                      withFileTypeColour(localProfile, group.id, event.target.value),
+                    )
+                  }
+                />
+              </label>
+            );
+          })}
+        </div>
+        {customExtensions.length > 0 && (
+          <>
+            <div className="theme-group-label">
+              <span>Your own extensions</span>
+              <span>{customExtensions.length} SET</span>
+            </div>
+            <div className="file-colour-list">
+              {customExtensions.map((extension) => {
+                const type = fileTypeFor(localProfile, `file.${extension}`);
+                return (
+                  <div className="file-colour-row" key={extension}>
+                    <FileTypePill type={type} />
+                    <span className="file-colour-copy">
+                      <strong>{extension.toUpperCase()}</strong>
+                      <span>Coloured on its own</span>
+                    </span>
+                    <input
+                      type="color"
+                      className="file-colour-input"
+                      value={type.colour}
+                      aria-label={`${extension.toUpperCase()} colour`}
+                      onChange={(event) =>
+                        onLocalProfileChange(
+                          withFileTypeColour(localProfile, extension, event.target.value),
+                        )
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="file-colour-remove"
+                      aria-label={`Remove ${extension.toUpperCase()}`}
+                      title={`Remove ${extension.toUpperCase()}`}
+                      onClick={() =>
+                        onLocalProfileChange(withFileTypeColour(localProfile, extension, ""))
+                      }
+                    >
+                      <Icon name="close" size={10} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+        <div className="file-add-row">
+          <input
+            className="local-name-input"
+            value={fileExtensionDraft}
+            maxLength={12}
+            placeholder="psd"
+            aria-label="Extension to colour"
+            onChange={(event) => setFileExtensionDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter") return;
+              event.preventDefault();
+              addFileExtension();
+            }}
+          />
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={!normalizeExtension(fileExtensionDraft)}
+            onClick={addFileExtension}
+          >
+            Add extension
+          </button>
+          {customFileColours > 0 && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={() =>
+                onLocalProfileChange({ ...localProfile, fileTypeColours: {} })
+              }
+            >
+              Reset colours
+            </button>
+          )}
+        </div>
+        <div className="settings-note">
+          <Icon name="info" size={13} />
+          <span>
+            Downloads keep their type: when Daymap lists a file without an extension, the app
+            adds the one Daymap reports before saving it. Badge colours stay on this computer.
+          </span>
+        </div>
+      </section>
+
+      <section className="settings-card appearance-only">
+        <div className="settings-card-title">
           <span>Interface</span>
         </div>
         <p className="settings-copy">
@@ -2039,6 +2216,53 @@ export function Settings({
               : `Currently showing the name Daymap returns: “${displayName(user)}”.`}
           </small>
         </form>
+        <div className="settings-row">
+          <div>
+            <strong>Daymap profile picture</strong>
+            <span>
+              {!localProfile.useDaymapPhoto
+                ? "Off, so the initials are used and Daymap is never asked for a picture."
+                : photoStatus === "loading"
+                  ? "Loading your picture from Daymap…"
+                  : photoStatus === "missing"
+                    ? "Daymap didn't return a picture for this account, so the initials are used."
+                    : "Your school picture, loaded once and kept on this computer. A picture you choose below takes its place."}
+            </span>
+          </div>
+          <div className="profile-photo-controls">
+            {localProfile.useDaymapPhoto && onRefreshPhoto && (
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={onRefreshPhoto}
+                disabled={photoStatus === "loading"}
+              >
+                {photoStatus === "loading"
+                  ? daymapPhoto
+                    ? "Refreshing…"
+                    : "Loading…"
+                  : daymapPhoto
+                    ? "Refresh"
+                    : "Load picture"}
+              </button>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={localProfile.useDaymapPhoto}
+              aria-label="Load my Daymap profile picture"
+              className={`settings-switch ${localProfile.useDaymapPhoto ? "on" : ""}`}
+              onClick={() =>
+                onLocalProfileChange({
+                  ...localProfile,
+                  useDaymapPhoto: !localProfile.useDaymapPhoto,
+                })
+              }
+            >
+              <span />
+            </button>
+          </div>
+        </div>
         <div className="settings-row">
           <div>
             <strong>Avatar colour</strong>

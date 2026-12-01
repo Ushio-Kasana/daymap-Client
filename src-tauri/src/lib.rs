@@ -8,6 +8,7 @@ mod messages;
 mod models;
 mod overdue;
 mod pair;
+mod photo;
 mod prefetch;
 mod prefs;
 mod retry;
@@ -16,8 +17,8 @@ mod touch_id;
 mod updates;
 
 use assignments::{
-    cached_assignment, download_assignment_file, load_assignment, open_downloaded_file,
-    open_downloaded_folder, upload_assignment_file,
+    cached_assignment, download_assignment_file, file_extension_hint, load_assignment,
+    open_downloaded_file, open_downloaded_folder, upload_assignment_file,
 };
 use classes::{load_class_note, load_class_overview, load_lesson_files};
 use auth::{
@@ -28,6 +29,7 @@ use auth::{
     touch_id_enabled, upload_message_attachment, AppState,
 };
 use overdue::{load_overdue_settings, save_overdue_settings};
+use photo::{forget_profile_photo, load_profile_photo};
 use pair::{
     pair_begin, pair_cancel, pair_forget, pair_join, pair_status, sync_nudge, sync_set_document,
 };
@@ -86,7 +88,10 @@ pub fn run() {
             load_class_overview,
             load_class_note,
             load_lesson_files,
+            load_profile_photo,
+            forget_profile_photo,
             download_assignment_file,
+            file_extension_hint,
             open_downloaded_file,
             open_downloaded_folder,
             upload_assignment_file,
