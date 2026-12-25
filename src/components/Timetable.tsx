@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { errorText, invoke, isTauri, listen, openExternal } from "../api";
+import { errorText, fileNameFromPath, invoke, isTauri, listen, openExternal } from "../api";
 import {
   absoluteDaymapUrl,
   addDays,
@@ -401,7 +401,7 @@ export function Timetable({
           fileId: file.id,
           destination,
         });
-        setSavedFile({ path: saved, name: saved.split(/[\\/]/).pop() || file.name });
+        setSavedFile({ path: saved, name: fileNameFromPath(saved) || file.name });
       } finally {
         stop();
       }

@@ -14,6 +14,7 @@ import {
   sendConfig,
   type ReceivedConfig,
 } from "../configShare";
+import { canvasKey, type AccountsState } from "../accounts";
 import {
   beginPairing,
   cancelPairing,
@@ -21,6 +22,7 @@ import {
   joinPairing,
   nudgeSync,
   pairStatus,
+  syncAccountsNow as requestAccountsSync,
   type PairedDevice,
   type PairSession,
   type PairStatus,
@@ -38,6 +40,7 @@ import {
   localInitials,
   localNameFor,
   samePersonName,
+  saveCanvasConfig,
   senderColour,
   senderDisplayName,
   senderKey,
@@ -90,6 +93,21 @@ import {
   normalizeExtension,
   withFileTypeColour,
 } from "../fileTypes";
+
+interface CacheUsage {
+  totalBytes: number;
+  dataBytes: number;
+  fileBytes: number;
+  fileCount: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${bytes} B`;
+}
 
 const SECTION_META: Record<MainSection, { label: string; icon: IconName }> = {
   overview: { label: "Overview", icon: "overview" },
@@ -170,12 +188,44 @@ interface SettingsProps {
   /// On a phone Appearance lives inside Settings, so the page offers a switch
   /// between the two halves instead of a separate tab.
   onMode?: (mode: "settings" | "appearance") => void;
+  /// Canvas reuses the Appearance cards with its own courses, conversations
+  /// and accounts, and hides the Daymap-only fields.
+  portal?: "daymap" | "canvas";
+  /// Present in Canvas Appearance: theme and colours are shared with Daymap
+  /// unless the user turns on a separate Canvas appearance.
+  appearanceSharing?: {
+    separate: boolean;
+    canShare: boolean;
+    preview: boolean;
+    onChange: (separate: boolean) => void;
+  };
   user: DaymapUser;
   demo: boolean;
   refreshMinutes: number;
   onRefreshMinutesChange: (minutes: number) => void;
   onOpenDaymap: () => void;
   onSignOut: () => void;
+  /// Set when a Canvas account is connected too, so a phone can reach it
+  /// without the sidebar footer (which the phone layout hides).
+  onSwitchPortal?: () => void;
+  /// Canvas account details for the profile card when this is the Canvas portal.
+  canvasAccount?: { instance: string; userId: string; name: string } | null;
+  /// True while the account on screen is a guest session that saves nothing.
+  guest?: boolean;
+  /// Saved accounts on both portals, with the controls to switch or remove one.
+  accounts: AccountsState;
+  onSwitchAccount?: (portal: "daymap" | "canvas", id: string) => Promise<void>;
+  onRemoveAccount?: (portal: "daymap" | "canvas", id: string) => Promise<void>;
+  onAddAccount?: (portal: "daymap" | "canvas") => void;
+  onSignInAccount?: (portal: "daymap" | "canvas", id: string) => void;
+  onToggleBiometric?: (
+    portal: "daymap" | "canvas",
+    id: string,
+    enabled: boolean,
+  ) => Promise<void>;
+  /// Called after a shared configuration is applied so the portal can re-read
+  /// the Canvas appearance and sharing flag.
+  onSharedConfigApplied?: () => void;
   updater: UpdaterController;
   tasks: AssessmentTask[];
   overdueSettings: OverdueSettings;
@@ -194,12 +244,24 @@ interface SettingsProps {
 export function Settings({
   mode = "settings",
   onMode,
+  portal = "daymap",
+  appearanceSharing,
   user,
   demo,
   refreshMinutes,
   onRefreshMinutesChange,
   onOpenDaymap,
   onSignOut,
+  onSwitchPortal,
+  canvasAccount = null,
+  guest = false,
+  accounts,
+  onSwitchAccount,
+  onRemoveAccount,
+  onAddAccount,
+  onSignInAccount,
+  onToggleBiometric,
+  onSharedConfigApplied,
   updater,
   tasks,
   overdueSettings,
@@ -230,9 +292,18 @@ export function Settings({
   const [cacheSettings, setCacheSettings] = useState<CacheSettings>({
     content: true,
     contacts: false,
+    files: true,
   });
   const [cacheSettingsBusy, setCacheSettingsBusy] = useState(false);
   const [cacheSettingsError, setCacheSettingsError] = useState<string | null>(null);
+  const [cacheUsage, setCacheUsage] = useState<CacheUsage | null>(null);
+  const refreshCacheUsage = () => {
+    void invoke<CacheUsage>("cache_storage_usage")
+      .then(setCacheUsage)
+      .catch(() => {
+        // The size simply stays as it was if it cannot be read.
+      });
+  };
   const [classInput, setClassInput] = useState("");
   const [nameDraft, setNameDraft] = useState(localProfile.displayName);
   const photoInput = useRef<HTMLInputElement>(null);
@@ -255,7 +326,11 @@ export function Settings({
   const [pairBusy, setPairBusy] = useState<"host" | "join" | null>(null);
   const [pairError, setPairError] = useState<string | null>(null);
   const [pairNotice, setPairNotice] = useState<string | null>(null);
+  const [accountsSyncing, setAccountsSyncing] = useState(false);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [accountsBusy, setAccountsBusy] = useState(false);
   const appearance = mode === "appearance";
+  const canvasPortal = portal === "canvas";
   const narrow = useNarrowScreen();
   const backgroundActive = Boolean(
     localProfile.background || localProfile.backgroundImage,
@@ -403,11 +478,61 @@ export function Settings({
     (updater.platform === "macos" || updater.platform === "ios") &&
     isTauri() &&
     !demo;
+  // Caching and sharing are device-wide, so both portals show the same cards
+  // and changing one changes it for both.
   const showCaching = isTauri() && !demo;
-  const showSharing = isTauri() && !demo;
+  // A guest session never takes part in configuration sharing.
+  const showSharing = isTauri() && !demo && !guest;
+  // The account on screen for this portal, used by the Face ID/Touch ID switch.
+  const portalActiveId = canvasPortal ? accounts.canvas.active : accounts.daymap.active;
+  const activeBiometric = canvasPortal
+    ? (accounts.canvas.accounts.find((entry) => canvasKey(entry) === portalActiveId)
+        ?.biometric ?? true)
+    : (accounts.daymap.accounts.find((entry) => entry.id === portalActiveId)
+        ?.biometric ?? true);
+  const daymapRows = accounts.daymap.accounts.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    detail: entry.detail,
+    biometric: entry.biometric,
+    active: entry.id === accounts.daymap.active,
+    needsSignIn: entry.needsSignIn === true,
+  }));
+  const canvasRows = accounts.canvas.accounts.map((entry) => ({
+    id: canvasKey(entry),
+    name: entry.name,
+    detail: `${entry.instance} · ID ${entry.userId}`,
+    biometric: entry.biometric,
+    active: canvasKey(entry) === accounts.canvas.active,
+    needsSignIn: entry.needsSignIn === true,
+  }));
+  const runAccountAction = async (action: () => Promise<void>) => {
+    if (accountsBusy) return;
+    setAccountsBusy(true);
+    setAccountsError(null);
+    try {
+      await action();
+    } catch (cause) {
+      setAccountsError(errorText(cause));
+    } finally {
+      setAccountsBusy(false);
+    }
+  };
   const biometricName =
     biometry === "face" ? "Face ID" : biometry === "touch" ? "Touch ID" : "biometrics";
   const keychainName = updater.platform === "ios" ? "iPhone" : "macOS";
+  const aboutPlatform =
+    updater.platform === "ios"
+      ? "iPhone"
+      : updater.platform === "android"
+        ? "Android"
+        : updater.platform === "macos"
+          ? "macOS"
+          : updater.platform === "windows"
+            ? "Windows"
+            : updater.platform === "linux"
+              ? "Linux"
+              : "Desktop";
   const classOptions = useMemo(() => {
     const options = new Set<string>();
     for (const task of tasks) {
@@ -434,7 +559,7 @@ export function Settings({
       .map(([key, value]) => ({ key, name: value.name, original: value.original }))
       .sort((left, right) => left.name.localeCompare(right.name));
   }, [messages, user, localProfile]);
-  const canSearchContacts = isTauri() && !demo;
+  const canSearchContacts = isTauri() && !demo && !canvasPortal;
   const teacherOptions = useMemo(() => {
     const teachers = new Map<
       string,
@@ -672,7 +797,7 @@ export function Settings({
         setPairBusy(null);
         setPairError(null);
         setPairNotice(
-          `Paired with ${event.payload.name}. Changes now follow between the two devices.`,
+          `Paired with ${event.payload.name}. Changes and account lists now follow between the two devices.`,
         );
         refresh();
       });
@@ -697,12 +822,25 @@ export function Settings({
         if (disposed) return;
         setPairError(event.payload);
       });
+      const offAccounts = await listen<{ added: number; updated: number }>(
+        "pair-accounts-received",
+        (event) => {
+          if (disposed) return;
+          const parts: string[] = [];
+          if (event.payload.added > 0) parts.push(`${event.payload.added} new`);
+          if (event.payload.updated > 0) parts.push(`${event.payload.updated} updated`);
+          if (parts.length > 0) {
+            setPairNotice(`Accounts synced: ${parts.join(", ")}.`);
+          }
+        },
+      );
       unlisteners.push(
         offCompleted,
         offFailed,
         offEnded,
         offChanged,
         offSyncFailed,
+        offAccounts,
       );
     })();
     return () => {
@@ -711,20 +849,12 @@ export function Settings({
     };
   }, [showSharing]);
 
+  // Each saved account has its own biometric choice; the switch follows the
+  // account this portal is showing.
   useEffect(() => {
     if (!showTouchId) return;
-    let cancelled = false;
-    void invoke<boolean>("touch_id_enabled")
-      .then((enabled) => {
-        if (!cancelled) setTouchIdEnabled(enabled);
-      })
-      .catch((cause) => {
-        if (!cancelled) setTouchIdError(errorText(cause));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [showTouchId]);
+    setTouchIdEnabled(activeBiometric);
+  }, [showTouchId, activeBiometric]);
 
   useEffect(() => {
     if (!showCaching) return;
@@ -735,6 +865,13 @@ export function Settings({
       })
       .catch((cause) => {
         if (!cancelled) setCacheSettingsError(errorText(cause));
+      });
+    void invoke<CacheUsage>("cache_storage_usage")
+      .then((usage) => {
+        if (!cancelled) setCacheUsage(usage);
+      })
+      .catch(() => {
+        // Showing the size is optional; the switches still work without it.
       });
     return () => {
       cancelled = true;
@@ -748,7 +885,11 @@ export function Settings({
     setTouchIdBusy(true);
     setTouchIdError(null);
     try {
-      await invoke("set_touch_id_enabled", { enabled: next });
+      if (onToggleBiometric && portalActiveId) {
+        await onToggleBiometric(portal, portalActiveId, next);
+      } else {
+        await invoke("set_touch_id_enabled", { enabled: next });
+      }
     } catch (cause) {
       setTouchIdEnabled(!next);
       setTouchIdError(errorText(cause));
@@ -757,7 +898,7 @@ export function Settings({
     }
   };
 
-  const toggleCache = async (key: "content" | "contacts") => {
+  const toggleCache = async (key: "content" | "contacts" | "files") => {
     if (cacheSettingsBusy) return;
     const next = { ...cacheSettings, [key]: !cacheSettings[key] };
     setCacheSettings(next);
@@ -765,6 +906,7 @@ export function Settings({
     setCacheSettingsError(null);
     try {
       await invoke("save_cache_settings", { settings: next });
+      refreshCacheUsage();
     } catch (cause) {
       setCacheSettings(cacheSettings);
       setCacheSettingsError(errorText(cause));
@@ -857,6 +999,39 @@ export function Settings({
     }
   };
 
+  // The newest login is merged on the backend, so pressing this on either
+  // device swaps both account lists and keeps the newer account details.
+  const syncAccounts = async () => {
+    if (accountsSyncing) return;
+    setAccountsSyncing(true);
+    setPairError(null);
+    setPairNotice("Checking paired devices for accounts…");
+    try {
+      const report = await requestAccountsSync();
+      if (report.reached === 0) {
+        setPairNotice(
+          "No paired device answered yet. Keep both apps open; accounts follow when it answers.",
+        );
+      } else {
+        const parts: string[] = [];
+        if (report.added > 0) parts.push(`${report.added} new`);
+        if (report.updated > 0) parts.push(`${report.updated} updated`);
+        setPairNotice(
+          parts.length > 0
+            ? `Accounts synced: ${parts.join(", ")}.`
+            : "Account list is up to date. The other device gets any missing accounts in a moment.",
+        );
+      }
+      const status = await pairStatus();
+      setPairedDevices(status.pairs);
+    } catch (cause) {
+      setPairNotice(null);
+      setPairError(errorText(cause));
+    } finally {
+      setAccountsSyncing(false);
+    }
+  };
+
   const unlinkDevice = (device: PairedDevice) => {
     setPairError(null);
     setPairNotice(null);
@@ -871,6 +1046,12 @@ export function Settings({
     // Muted classes and tasks marked not overdue live with the overdue rules,
     // so they are applied alongside the profile rather than left behind.
     if (incoming.settings) onOverdueSettingsChange(incoming.settings);
+    // A shared configuration carries Canvas's own appearance too, when it has
+    // one, so both portals move together on a paired device.
+    if (incoming.canvas) {
+      saveCanvasConfig(incoming.canvas);
+      onSharedConfigApplied?.();
+    }
     setIncoming(null);
     setShareStatus(
       `Applied the configuration from ${incoming.from}${configSummary(incoming)}.`,
@@ -894,6 +1075,10 @@ export function Settings({
       const contents = parseConfig(await file.text());
       onLocalProfileChange(contents.profile);
       if (contents.settings) onOverdueSettingsChange(contents.settings);
+      if (contents.canvas) {
+        saveCanvasConfig(contents.canvas);
+        onSharedConfigApplied?.();
+      }
       setShareStatus(
         `Configuration imported from the file${configSummary(contents)}.`,
       );
@@ -935,6 +1120,7 @@ export function Settings({
     try {
       await invoke("reset_cache");
       setCacheNotice("Offline data cleared.");
+      refreshCacheUsage();
     } catch (cause) {
       setCacheError(errorText(cause));
     } finally {
@@ -995,6 +1181,57 @@ export function Settings({
         </div>
       )}
 
+      {appearanceSharing && (
+        <section className="settings-card appearance-only">
+          <div className="settings-card-title">
+            <span>Canvas appearance</span>
+            <span>
+              {!appearanceSharing.canShare
+                ? "NOT SHARED"
+                : appearanceSharing.separate
+                  ? "SEPARATE"
+                  : "SHARED"}
+            </span>
+          </div>
+          <p className="settings-copy">
+            {!appearanceSharing.canShare
+              ? appearanceSharing.preview
+                ? "Preview uses sample data and its own appearance. Leave preview to share appearance with Daymap."
+                : "Canvas keeps its own appearance until a Daymap account is connected. Sign in to Daymap to share the theme and colours between the two portals."
+              : appearanceSharing.separate
+                ? "Canvas has its own theme, colours, background and interface settings. Changes here stay in Canvas and do not change Daymap."
+                : "Canvas uses Daymap's theme, colours, background and interface settings. Changes here also apply to Daymap."}
+          </p>
+          <div className="settings-row">
+            <div>
+              <strong>Separate Canvas appearance</strong>
+              <span>
+                Give Canvas its own theme and colours instead of sharing them with Daymap.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={appearanceSharing.separate}
+              aria-label="Separate Canvas appearance"
+              className={`settings-switch ${appearanceSharing.separate ? "on" : ""}`}
+              disabled={!appearanceSharing.canShare}
+              onClick={() => appearanceSharing.onChange(!appearanceSharing.separate)}
+            >
+              <span />
+            </button>
+          </div>
+          <div className="settings-note">
+            <Icon name="info" size={13} />
+            <span>
+              {appearanceSharing.canShare
+                ? "Turn the switch off to share one appearance across both portals again. Your appearance stays on this computer."
+                : "Appearance stays on this computer and is never sent to Canvas or Daymap."}
+            </span>
+          </div>
+        </section>
+      )}
+
       <section className="settings-card profile-card">
         <div className="settings-profile-row">
           <div
@@ -1013,10 +1250,20 @@ export function Settings({
           </div>
           <div className="settings-profile-copy">
             <h2>{accountName}</h2>
-            <span>{user.username || "Signed in with Daymap"}</span>
+            <span>
+              {demo
+                ? "Sample data"
+                : guest
+                  ? "Guest session · nothing is saved"
+                  : canvasPortal
+                    ? `Canvas · ${canvasAccount?.instance ?? user.username ?? ""}`
+                    : user.username || "Signed in with Daymap"}
+            </span>
           </div>
           {demo ? (
             <span className="pill sample">SAMPLE DATA</span>
+          ) : guest ? (
+            <span className="pill guest">GUEST</span>
           ) : (
             <span className="pill signed-in">SIGNED IN</span>
           )}
@@ -1024,24 +1271,45 @@ export function Settings({
 
         <div className="settings-divider" />
 
-        <div className="profile-grid">
-          <div>
-            <span>School</span>
-            <strong>{demo ? "Sample School" : schoolLabel(user)}</strong>
+        {canvasPortal ? (
+          <div className="profile-grid">
+            <div>
+              <span>Portal</span>
+              <strong>Canvas</strong>
+            </div>
+            <div>
+              <span>Address</span>
+              <strong>{canvasAccount?.instance ?? "—"}</strong>
+            </div>
+            <div>
+              <span>User ID</span>
+              <strong>{canvasAccount?.userId ?? "—"}</strong>
+            </div>
+            <div>
+              <span>Session</span>
+              <strong>{demo ? "Sample" : guest ? "Guest" : "Saved"}</strong>
+            </div>
           </div>
-          <div>
-            <span>School code</span>
-            <strong>{(user.schoolCode || "—").toUpperCase()}</strong>
+        ) : (
+          <div className="profile-grid">
+            <div>
+              <span>School</span>
+              <strong>{demo ? "Sample School" : schoolLabel(user)}</strong>
+            </div>
+            <div>
+              <span>School code</span>
+              <strong>{(user.schoolCode || "—").toUpperCase()}</strong>
+            </div>
+            <div>
+              <span>Student ID</span>
+              <strong>{user.daymapID ?? "—"}</strong>
+            </div>
+            <div>
+              <span>Role</span>
+              <strong>{guest ? "Guest" : "Student"}</strong>
+            </div>
           </div>
-          <div>
-            <span>Student ID</span>
-            <strong>{user.daymapID ?? "—"}</strong>
-          </div>
-          <div>
-            <span>Role</span>
-            <strong>Student</strong>
-          </div>
-        </div>
+        )}
       </section>
 
       <section className="settings-card appearance-only">
@@ -1913,8 +2181,9 @@ export function Settings({
           )}
         </div>
         <p className="settings-copy">
-          Collapse the sidebar to its icons, hide pages you don&apos;t use, and choose the page
-          Daymap opens on. Appearance and Settings stay pinned at the bottom.
+          {canvasPortal
+            ? "Collapse the sidebar to its icons and choose whether counts show beside pages. Appearance and Settings stay pinned at the bottom."
+            : "Collapse the sidebar to its icons, hide pages you don't use, and choose the page Daymap opens on. Appearance and Settings stay pinned at the bottom."}
         </p>
         <div className="settings-row">
           <div>
@@ -1958,78 +2227,82 @@ export function Settings({
             <span />
           </button>
         </div>
-        <div className="settings-row">
-          <div>
-            <strong>Open on</strong>
-            <span>The page Daymap shows when it starts.</span>
-          </div>
-          <select
-            className="settings-select"
-            value={localProfile.defaultSection}
-            aria-label="Page to open on"
-            onChange={(event) =>
-              onLocalProfileChange({
-                ...localProfile,
-                defaultSection: event.target.value as Section,
-              })
-            }
-          >
-            {START_PAGES.map((page) => (
-              <option key={page.id} value={page.id}>
-                {page.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="theme-group-label">
-          <span>Pages</span>
-          <span>REORDER OR HIDE</span>
-        </div>
-        <div className="sidebar-order-list">
-          {localProfile.sectionOrder.map((id, index) => {
-            const meta = SECTION_META[id];
-            const hidden = localProfile.hiddenSections.includes(id);
-            return (
-              <div className="sidebar-order-row" key={id}>
-                <span className="sidebar-order-name">
-                  <Icon name={meta.icon} size={15} />
-                  <span>{meta.label}</span>
-                </span>
-                <div className="sidebar-order-actions">
-                  <button
-                    type="button"
-                    className="order-button"
-                    disabled={index === 0}
-                    aria-label={`Move ${meta.label} up`}
-                    onClick={() => moveSection(id, -1)}
-                  >
-                    ↑
-                  </button>
-                  <button
-                    type="button"
-                    className="order-button"
-                    disabled={index === localProfile.sectionOrder.length - 1}
-                    aria-label={`Move ${meta.label} down`}
-                    onClick={() => moveSection(id, 1)}
-                  >
-                    ↓
-                  </button>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={!hidden}
-                    aria-label={`Show ${meta.label}`}
-                    title={hidden ? `Show ${meta.label}` : `Hide ${meta.label}`}
-                    className={`settings-switch ${hidden ? "" : "on"}`}
-                    onClick={() => toggleSection(id)}
-                  >
-                    <span />
-                  </button>
-                </div>
+        {!canvasPortal && (
+          <>
+            <div className="settings-row">
+              <div>
+                <strong>Open on</strong>
+                <span>The page Daymap shows when it starts.</span>
               </div>
-            );
-          })}
-        </div>
+              <select
+                className="settings-select"
+                value={localProfile.defaultSection}
+                aria-label="Page to open on"
+                onChange={(event) =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    defaultSection: event.target.value as Section,
+                  })
+                }
+              >
+                {START_PAGES.map((page) => (
+                  <option key={page.id} value={page.id}>
+                    {page.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="theme-group-label">
+              <span>Pages</span>
+              <span>REORDER OR HIDE</span>
+            </div>
+            <div className="sidebar-order-list">
+              {localProfile.sectionOrder.map((id, index) => {
+                const meta = SECTION_META[id];
+                const hidden = localProfile.hiddenSections.includes(id);
+                return (
+                  <div className="sidebar-order-row" key={id}>
+                    <span className="sidebar-order-name">
+                      <Icon name={meta.icon} size={15} />
+                      <span>{meta.label}</span>
+                    </span>
+                    <div className="sidebar-order-actions">
+                      <button
+                        type="button"
+                        className="order-button"
+                        disabled={index === 0}
+                        aria-label={`Move ${meta.label} up`}
+                        onClick={() => moveSection(id, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="order-button"
+                        disabled={index === localProfile.sectionOrder.length - 1}
+                        aria-label={`Move ${meta.label} down`}
+                        onClick={() => moveSection(id, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!hidden}
+                        aria-label={`Show ${meta.label}`}
+                        title={hidden ? `Show ${meta.label}` : `Hide ${meta.label}`}
+                        className={`settings-switch ${hidden ? "" : "on"}`}
+                        onClick={() => toggleSection(id)}
+                      >
+                        <span />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="settings-card appearance-only">
@@ -2181,8 +2454,9 @@ export function Settings({
           <span>Local profile</span>
         </div>
         <p className="settings-copy">
-          Change the name and avatar Daymap shows on this computer. Your school and Daymap still
-          see your real details.
+          {canvasPortal
+            ? "Change the name and avatar Canvas shows on this computer. Canvas still sees your real details."
+            : "Change the name and avatar Daymap shows on this computer. Your school and Daymap still see your real details."}
         </p>
         <form
           className="local-profile-form"
@@ -2213,56 +2487,58 @@ export function Settings({
           <small>
             {localProfile.displayName
               ? `Showing “${accountName}” instead of “${displayName(user)}”.`
-              : `Currently showing the name Daymap returns: “${displayName(user)}”.`}
+              : `Currently showing the name ${canvasPortal ? "Canvas" : "Daymap"} returns: “${displayName(user)}”.`}
           </small>
         </form>
-        <div className="settings-row">
-          <div>
-            <strong>Daymap profile picture</strong>
-            <span>
-              {!localProfile.useDaymapPhoto
-                ? "Off, so the initials are used and Daymap is never asked for a picture."
-                : photoStatus === "loading"
-                  ? "Loading your picture from Daymap…"
-                  : photoStatus === "missing"
-                    ? "Daymap didn't return a picture for this account, so the initials are used."
-                    : "Your school picture, loaded once and kept on this computer. A picture you choose below takes its place."}
-            </span>
-          </div>
-          <div className="profile-photo-controls">
-            {localProfile.useDaymapPhoto && onRefreshPhoto && (
+        {!canvasPortal && (
+          <div className="settings-row">
+            <div>
+              <strong>Daymap profile picture</strong>
+              <span>
+                {!localProfile.useDaymapPhoto
+                  ? "Off, so the initials are used and Daymap is never asked for a picture."
+                  : photoStatus === "loading"
+                    ? "Loading your picture from Daymap…"
+                    : photoStatus === "missing"
+                      ? "Daymap didn't return a picture for this account, so the initials are used."
+                      : "Your school picture, loaded once and kept on this computer. A picture you choose below takes its place."}
+              </span>
+            </div>
+            <div className="profile-photo-controls">
+              {localProfile.useDaymapPhoto && onRefreshPhoto && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={onRefreshPhoto}
+                  disabled={photoStatus === "loading"}
+                >
+                  {photoStatus === "loading"
+                    ? daymapPhoto
+                      ? "Refreshing…"
+                      : "Loading…"
+                    : daymapPhoto
+                      ? "Refresh"
+                      : "Load picture"}
+                </button>
+              )}
               <button
                 type="button"
-                className="secondary-button"
-                onClick={onRefreshPhoto}
-                disabled={photoStatus === "loading"}
+                role="switch"
+                aria-checked={localProfile.useDaymapPhoto}
+                aria-label="Load my Daymap profile picture"
+                className={`settings-switch ${localProfile.useDaymapPhoto ? "on" : ""}`}
+                onClick={() =>
+                  onLocalProfileChange({
+                    ...localProfile,
+                    useDaymapPhoto: !localProfile.useDaymapPhoto,
+                  })
+                }
               >
-                {photoStatus === "loading"
-                  ? daymapPhoto
-                    ? "Refreshing…"
-                    : "Loading…"
-                  : daymapPhoto
-                    ? "Refresh"
-                    : "Load picture"}
+                <span />
               </button>
-            )}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={localProfile.useDaymapPhoto}
-              aria-label="Load my Daymap profile picture"
-              className={`settings-switch ${localProfile.useDaymapPhoto ? "on" : ""}`}
-              onClick={() =>
-                onLocalProfileChange({
-                  ...localProfile,
-                  useDaymapPhoto: !localProfile.useDaymapPhoto,
-                })
-              }
-            >
-              <span />
-            </button>
+            </div>
           </div>
-        </div>
+        )}
         <div className="settings-row">
           <div>
             <strong>Avatar colour</strong>
@@ -2327,8 +2603,9 @@ export function Settings({
             <div>
               <strong>Reset local profile</strong>
               <span>
-                Restores the Daymap name and default avatar, and clears colours, class and
-                teacher names.
+                {canvasPortal
+                  ? "Restores the default name and avatar, and clears colours, course and sender names."
+                  : "Restores the Daymap name and default avatar, and clears colours, class and teacher names."}
               </span>
             </div>
             <button
@@ -2343,23 +2620,29 @@ export function Settings({
         <div className="settings-note">
           <Icon name="info" size={13} />
           <span>
-            Saved on this computer for this Daymap account. Nothing here is sent to Daymap.
+            {canvasPortal
+              ? "Saved on this computer. Nothing here is sent to Canvas or Daymap."
+              : "Saved on this computer for this Daymap account. Nothing here is sent to Daymap."}
           </span>
         </div>
       </section>
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Class names and colours</span>
+          <span>{canvasPortal ? "Course names and colours" : "Class names and colours"}</span>
           {taggedClasses > 0 && <span>{taggedClasses} SET</span>}
         </div>
         <p className="settings-copy">
-          Rename a class on this computer, give it an optional emoji or letter, and choose the
-          colour it uses in the timetable, task lists and overview. Daymap still sees the
-          original name.
+          {canvasPortal
+            ? "Rename a course on this computer, give it an optional emoji or letter, and choose the colour it uses in Canvas tasks, courses and overview. Canvas still sees the original name."
+            : "Rename a class on this computer, give it an optional emoji or letter, and choose the colour it uses in the timetable, task lists and overview. Daymap still sees the original name."}
         </p>
         {classColourOptions.length === 0 ? (
-          <p className="overdue-empty">Classes appear here after a refresh.</p>
+          <p className="overdue-empty">
+            {canvasPortal
+              ? "Courses appear here after a refresh."
+              : "Classes appear here after a refresh."}
+          </p>
         ) : (
           <div className="class-label-list">
             {classColourOptions.map((entry) => (
@@ -2445,10 +2728,12 @@ export function Settings({
           {taggedSenders > 0 && <span>{taggedSenders} TAGGED</span>}
         </div>
         <p className="settings-copy">
-          Rename the teachers and senders who appear in your messages, and give each one a
-          colour. Search for anyone else Daymap knows.
+          {canvasPortal
+            ? "Rename the people who appear in your Canvas conversations and give each one a colour."
+            : "Rename the teachers and senders who appear in your messages, and give each one a colour. Search for anyone else Daymap knows."}
         </p>
 
+        {!canvasPortal && (
         <div className="contact-colour-search">
           <div className="search-field">
             <Icon name="search" size={14} />
@@ -2503,6 +2788,7 @@ export function Settings({
             </div>
           )}
         </div>
+        )}
 
         {teacherOptions.length > 0 && (
           <div className="colour-group">
@@ -2544,7 +2830,9 @@ export function Settings({
           <span className="colour-group-label">Message senders</span>
           {messageSenderOptions.length === 0 ? (
             <p className="overdue-empty">
-              No other senders yet. Names and colours appear here after a refresh.
+              {canvasPortal
+                ? "No conversation senders yet. Names and colours appear here after a refresh."
+                : "No other senders yet. Names and colours appear here after a refresh."}
             </p>
           ) : (
             <div className="class-label-list">
@@ -2601,10 +2889,15 @@ export function Settings({
         )}
         <div className="settings-note">
           <Icon name="info" size={13} />
-          <span>Names and colours stay on this computer and are not sent to Daymap.</span>
+          <span>
+            Names and colours stay on this computer and are not sent to
+            {canvasPortal ? " Canvas." : " Daymap."}
+          </span>
         </div>
       </section>
 
+      {!canvasPortal && (
+        <>
       <section className="settings-card">
         <div className="settings-card-title">
           <span>Refresh</span>
@@ -2727,6 +3020,8 @@ export function Settings({
           </span>
         </div>
       </section>
+        </>
+      )}
 
       {showTouchId && (
         <section className="settings-card">
@@ -2734,16 +3029,17 @@ export function Settings({
             <span>Unlock</span>
           </div>
           <p className="settings-copy">
-            Choose whether reopening Daymap asks for {biometricName} before restoring the
-            saved session. This is on by default.
+            Choose whether reopening this account asks for {biometricName} before restoring the
+            saved session. Each saved account has its own choice; the switch here controls
+            the one open now.
           </p>
           <div className="settings-row">
             <div>
               <strong>Require {biometricName}</strong>
               <span>
                 {touchIdEnabled
-                  ? `Daymap asks for ${biometricName}, or your ${updater.platform === "ios" ? "passcode" : "Mac password"} as a fallback, when reopening.`
-                  : `Daymap opens your saved session without the ${biometricName} prompt.`}
+                  ? `Daymap asks for ${biometricName}, or your ${updater.platform === "ios" ? "passcode" : "Mac password"} as a fallback, when reopening this account.`
+                  : `This account opens without the ${biometricName} prompt.`}
               </span>
             </div>
             <button
@@ -2782,7 +3078,9 @@ export function Settings({
             Pair this {thisDeviceName} with another device running Daymap on the same Wi-Fi.
             Once two devices are paired, a teacher or class you rename, a colour, theme or
             overdue rule you change on one of them appears on the other whenever both apps
-            are open. Nothing from Daymap itself is sent.
+            are open. Paired devices also share their account list: an account signed in on
+            the newest device appears on the other device as Sign in needed until you sign in
+            there. Sign-in tokens, passwords and anything from Daymap itself are never sent.
           </p>
           {pairedDevices.length > 0 && (
             <div className="pair-list">
@@ -2893,15 +3191,26 @@ export function Settings({
                   <span>Enter a code</span>
                 </button>
                 {pairedDevices.length > 0 && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => void syncPairingNow()}
-                    disabled={pairBusy !== null}
-                  >
-                    <Icon name="refresh" size={14} />
-                    <span>Sync now</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => void syncAccounts()}
+                      disabled={accountsSyncing || pairBusy !== null}
+                    >
+                      <Icon name="refresh" size={14} />
+                      <span>{accountsSyncing ? "Syncing accounts…" : "Sync accounts"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => void syncPairingNow()}
+                      disabled={pairBusy !== null || accountsSyncing}
+                    >
+                      <Icon name="refresh" size={14} />
+                      <span>Sync now</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -3194,12 +3503,12 @@ export function Settings({
             <span>Caching</span>
           </div>
           <p className="settings-copy">
-            Daymap keeps content and contact names on this device so they open without a
-            connection. Every timetable week, class overview, lesson file list and assignment
-            it receives is saved with the date it arrived, and while nothing else is happening
-            it also saves the weeks around today and their classes ahead of time. Turning
-            either switch off deletes what is already saved and stops it being saved again.
-            Your Daymap account is not affected.
+            Daymap and Canvas keep content on this device so they open without a connection.
+            Daymap saves every timetable week, class overview, lesson file list and assignment
+            it receives, and while nothing else is happening it also fills in the weeks around
+            today. Canvas saves its dashboard, messages and file lists, and small files can be
+            kept for offline download. Turning a switch off deletes what is already saved for
+            it and stops it being saved again. Your accounts are not affected.
           </p>
           <div className="settings-row">
             <div>
@@ -3238,6 +3547,26 @@ export function Settings({
               <span />
             </button>
           </div>
+          <div className="settings-row">
+            <div>
+              <strong>Cache files under 2 MB</strong>
+              <span>
+                Canvas assignment, course and personal files up to 2 MB, downloaded in the
+                background and kept for offline download.
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={cacheSettings.files}
+              aria-label="Cache files under 2 MB"
+              className={`settings-switch ${cacheSettings.files ? "on" : ""}`}
+              onClick={() => void toggleCache("files")}
+              disabled={cacheSettingsBusy}
+            >
+              <span />
+            </button>
+          </div>
           {cacheSettingsError && (
             <p className="settings-update-error" role="alert">
               {cacheSettingsError}
@@ -3258,16 +3587,32 @@ export function Settings({
           <span>Offline data</span>
         </div>
         <p className="settings-copy">
-          Daymap keeps your last dashboard, messages, assignment details and timetable weeks on
-          this computer so they open without a connection, and pages saved in the current run
-          are shown without asking Daymap again. The reload button fetches everything fresh,
-          starting with the page you are on. Sign-in tokens are stored separately in the
-          operating system keychain and are not affected.
+          Daymap and Canvas keep your last dashboard, messages, assignment details, timetable
+          weeks, Canvas pages and cached files on this device so they open without a
+          connection, and pages saved in the current run are shown without asking again. The
+          reload button fetches everything fresh, starting with the page you are on. Sign-in
+          tokens are stored separately in the operating system keychain and are not affected.
         </p>
         <div className="settings-row">
           <div>
+            <strong>Storage used</strong>
+            <span>
+              {cacheUsage
+                ? `${formatBytes(cacheUsage.totalBytes)} on this device${
+                    cacheUsage.fileCount > 0
+                      ? ` · ${cacheUsage.fileCount} cached file${
+                          cacheUsage.fileCount === 1 ? "" : "s"
+                        }`
+                      : ""
+                  }`
+                : "Checking how much space the cache uses…"}
+            </span>
+          </div>
+        </div>
+        <div className="settings-row">
+          <div>
             <strong>Saved offline data</strong>
-            <span>Clear the saved copy if it looks out of date.</span>
+            <span>Clear the saved copy of Daymap and Canvas data if it looks out of date.</span>
           </div>
           <button
             type="button"
@@ -3297,30 +3642,171 @@ export function Settings({
           <span>Session</span>
         </div>
         <div className="session-actions">
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={onOpenDaymap}
-            disabled={!user.schoolCode}
-          >
-            <Icon name="external" size={14} />
-            <span>Open Daymap in browser</span>
-          </button>
+          {!canvasPortal && (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onOpenDaymap}
+              disabled={!user.schoolCode}
+            >
+              <Icon name="external" size={14} />
+              <span>Open Daymap in browser</span>
+            </button>
+          )}
+          {onSwitchPortal && !demo && (
+            <button type="button" className="secondary-button" onClick={onSwitchPortal}>
+              <Icon name="book" size={14} />
+              <span>{canvasPortal ? "Switch to Daymap" : "Switch to Canvas"}</span>
+            </button>
+          )}
           <button
             type="button"
             className="danger-button"
             onClick={() => setConfirmSignOut(true)}
           >
             <Icon name={demo ? "sparkles" : "logout"} size={14} />
-            <span>{demo ? "Exit sample data" : "Sign Out"}</span>
+            <span>
+              {demo
+                ? "Exit sample data"
+                : guest
+                  ? "Sign out of guest"
+                  : canvasPortal
+                    ? "Sign out of Canvas"
+                    : "Sign Out"}
+            </span>
           </button>
         </div>
         <p className="settings-copy muted">
-          Sign-in tokens are kept in the operating system keychain. Your password is never
-          stored by this app.
+          {guest
+            ? "A guest session ends when you sign out or close the app. Nothing is saved."
+            : "Sign-in tokens are kept in the operating system keychain. Your password is never stored by this app."}
         </p>
       </section>
 
+      {!demo && !guest && isTauri() && (
+        <section className="settings-card">
+          <div className="settings-card-title">
+            <span>Accounts</span>
+            <span>SWITCH WITHOUT SIGNING OUT</span>
+          </div>
+          <p className="settings-copy">
+            Accounts saved on this device. Each keeps its own sign-in and offline data, so
+            switching never mixes them. Use the {biometricName} switch to choose which
+            accounts ask for it when opened. Accounts shared from a paired device show Sign
+            in needed until you sign in on this device.
+          </p>
+          {([
+            { key: "daymap" as const, label: "Daymap", rows: daymapRows },
+            { key: "canvas" as const, label: "Canvas", rows: canvasRows },
+          ]).map((group) => (
+            <div className="accounts-group" key={group.key}>
+              <div className="accounts-group-title">
+                <span>{group.label}</span>
+                <button
+                  type="button"
+                  className="secondary-button accounts-add"
+                  onClick={() => onAddAccount?.(group.key)}
+                  disabled={accountsBusy}
+                >
+                  <Icon name="plus" size={13} />
+                  <span>Add {group.label} account</span>
+                </button>
+              </div>
+              {group.rows.length === 0 && (
+                <p className="settings-copy muted">No saved {group.label} accounts.</p>
+              )}
+              {group.rows.map((row) => (
+                <div
+                  className={`accounts-row ${row.needsSignIn ? "needs-sign-in" : ""}`}
+                  key={row.id}
+                >
+                  <div className="accounts-row-copy">
+                    <strong>{row.name}</strong>
+                    <span>
+                      {row.detail || group.label}
+                      {row.needsSignIn ? " · Sign in needed" : ""}
+                    </span>
+                  </div>
+                  {row.needsSignIn ? (
+                    <span className="pill">SIGN IN NEEDED</span>
+                  ) : (
+                    row.active && <span className="pill signed-in">OPEN</span>
+                  )}
+                  {row.needsSignIn ? (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={accountsBusy || !onSignInAccount}
+                      onClick={() => onSignInAccount?.(group.key, row.id)}
+                    >
+                      <span>Sign in</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={row.biometric}
+                        aria-label={`Require ${biometricName} for ${row.name}`}
+                        title={`Require ${biometricName} for ${row.name}`}
+                        className={`settings-switch compact ${row.biometric ? "on" : ""}`}
+                        disabled={accountsBusy || !onToggleBiometric}
+                        onClick={() =>
+                          void runAccountAction(async () => {
+                            await onToggleBiometric?.(group.key, row.id, !row.biometric);
+                          })
+                        }
+                      >
+                        <span />
+                      </button>
+                      {!row.active && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={accountsBusy || !onSwitchAccount}
+                          onClick={() =>
+                            void runAccountAction(async () => {
+                              await onSwitchAccount?.(group.key, row.id);
+                            })
+                          }
+                        >
+                          <span>Switch</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="danger-button"
+                    disabled={accountsBusy || !onRemoveAccount}
+                    onClick={() =>
+                      void runAccountAction(async () => {
+                        await onRemoveAccount?.(group.key, row.id);
+                      })
+                    }
+                  >
+                    <Icon name="logout" size={13} />
+                    <span>{row.active ? "Sign out" : "Remove"}</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          ))}
+          {accountsError && (
+            <p className="settings-update-error" role="alert">
+              {accountsError}
+            </p>
+          )}
+          <div className="settings-note">
+            <Icon name="info" size={13} />
+            <span>
+              Signing out removes only that account. Other saved accounts stay signed in.
+            </span>
+          </div>
+        </section>
+      )}
+
+      {!canvasPortal && (
       <section className="settings-card">
         <div className="settings-card-title">
           <span>Reset saved data</span>
@@ -3353,12 +3839,15 @@ export function Settings({
           </p>
         )}
       </section>
+      )}
 
       <section className="settings-card">
         <div className="settings-card-title">
           <span>About</span>
         </div>
-        <strong className="about-title">Daymap for Desktop {updater.currentVersion}</strong>
+        <strong className="about-title">
+          Daymap for {aboutPlatform} {updater.currentVersion}
+        </strong>
         <p className="settings-copy">
           An unofficial native client that talks to your school&apos;s own Daymap service. It
           is not affiliated with Daymap or your school. Everything you see comes from the
@@ -3466,11 +3955,21 @@ export function Settings({
           <div className="modal-card confirm-modal" role="dialog" aria-modal="true">
             <div className="modal-head">
               <div>
-                <h2>{demo ? "Exit sample data?" : "Sign out of Daymap?"}</h2>
+                <h2>
+                  {demo
+                    ? "Exit sample data?"
+                    : guest
+                      ? "Sign out of guest?"
+                      : canvasPortal
+                        ? "Sign out of Canvas?"
+                        : "Sign out of Daymap?"}
+                </h2>
                 <p>
                   {demo
                     ? "This will close the sample dashboard."
-                    : "Your saved Daymap session will be removed from this computer."}
+                    : guest
+                      ? "Your guest session will end and nothing is kept."
+                      : "This account's saved sign-in will be removed. Other saved accounts stay signed in."}
                 </p>
               </div>
             </div>

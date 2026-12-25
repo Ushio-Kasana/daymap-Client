@@ -507,6 +507,158 @@ export function saveLocalProfile(
   }
 }
 
+/// The appearance shared by Daymap and Canvas on this device. Canvas often
+/// runs without a Daymap session on the phone, so the shared theme cannot
+/// depend on one being signed in. Daymap keeps a copy here as it loads and
+/// changes, and an older per-account profile is migrated on first read.
+const SHARED_APPEARANCE_KEY = "daymap.sharedAppearance.v1";
+
+export function loadSharedAppearance(): LocalProfile {
+  try {
+    const raw = localStorage.getItem(SHARED_APPEARANCE_KEY);
+    if (raw) return sanitizeLocalProfile(JSON.parse(raw));
+    // No shared copy yet: take the first saved Daymap profile (never a Canvas
+    // one, which starts with "canvas:") so an existing look is kept.
+    let fallback: LocalProfile | null = null;
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key || !key.startsWith(STORAGE_PREFIX)) continue;
+      const account = key.slice(STORAGE_PREFIX.length);
+      if (account.startsWith("canvas:")) continue;
+      const saved = localStorage.getItem(key);
+      if (!saved) continue;
+      fallback = sanitizeLocalProfile(JSON.parse(saved));
+      break;
+    }
+    const profile = fallback ?? emptyLocalProfile();
+    saveSharedAppearance(profile);
+    return profile;
+  } catch {
+    return emptyLocalProfile();
+  }
+}
+
+export function saveSharedAppearance(profile: LocalProfile): void {
+  try {
+    localStorage.setItem(
+      SHARED_APPEARANCE_KEY,
+      JSON.stringify(sanitizeLocalProfile(profile)),
+    );
+  } catch {
+    // Storage may be unavailable; the current session still shows the change.
+  }
+}
+
+/// Canvas shares the Daymap appearance profile by default. The switch is kept
+/// beside the Canvas account's own profile so either portal can still load
+/// without the other, and turning it on leaves Daymap untouched.
+const CANVAS_SEPARATE_PREFIX = "daymap.canvasAppearanceSeparate.v1:";
+
+export function loadCanvasAppearanceSeparate(
+  user?: DaymapUser | null,
+): boolean {
+  const key = profileKey(user);
+  if (!key) return false;
+  try {
+    return localStorage.getItem(CANVAS_SEPARATE_PREFIX + key) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveCanvasAppearanceSeparate(
+  user: DaymapUser | null | undefined,
+  separate: boolean,
+): void {
+  const key = profileKey(user);
+  if (!key) return;
+  try {
+    if (separate) localStorage.setItem(CANVAS_SEPARATE_PREFIX + key, "true");
+    else localStorage.removeItem(CANVAS_SEPARATE_PREFIX + key);
+  } catch {
+    // Storage may be unavailable; the current session still shows the choice.
+  }
+}
+
+/// Canvas's own appearance, used only when "Separate Canvas appearance" is on.
+/// It lives at device level so paired devices can carry it and either portal
+/// can apply it without a session for the other. Older builds kept it under a
+/// per-account key, which is read once as a fallback.
+export interface CanvasAppearanceConfig {
+  separate: boolean;
+  profile: LocalProfile;
+}
+
+const CANVAS_APPEARANCE_KEY = "daymap.canvasAppearance.v1";
+const CANVAS_SEPARATE_KEY = "daymap.canvasAppearanceSeparate.v1";
+const LEGACY_CANVAS_SEPARATE_PREFIX = "daymap.canvasAppearanceSeparate.v1:";
+
+export function loadCanvasSeparateFlag(): boolean {
+  try {
+    const raw = localStorage.getItem(CANVAS_SEPARATE_KEY);
+    if (raw !== null) return raw === "true";
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key || !key.startsWith(LEGACY_CANVAS_SEPARATE_PREFIX)) continue;
+      if (localStorage.getItem(key) === "true") return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function saveCanvasSeparateFlag(separate: boolean): void {
+  try {
+    if (separate) localStorage.setItem(CANVAS_SEPARATE_KEY, "true");
+    else localStorage.removeItem(CANVAS_SEPARATE_KEY);
+  } catch {
+    // Storage may be unavailable; the current session still shows the choice.
+  }
+}
+
+export function loadCanvasSeparateAppearance(): LocalProfile {
+  try {
+    const raw = localStorage.getItem(CANVAS_APPEARANCE_KEY);
+    if (raw) return sanitizeLocalProfile(JSON.parse(raw));
+    // Fallback: the first saved Canvas profile from an older build.
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key || !key.startsWith(STORAGE_PREFIX)) continue;
+      if (!key.slice(STORAGE_PREFIX.length).startsWith("canvas:")) continue;
+      const saved = localStorage.getItem(key);
+      if (!saved) continue;
+      return sanitizeLocalProfile(JSON.parse(saved));
+    }
+    return emptyLocalProfile();
+  } catch {
+    return emptyLocalProfile();
+  }
+}
+
+export function saveCanvasSeparateAppearance(profile: LocalProfile): void {
+  try {
+    localStorage.setItem(
+      CANVAS_APPEARANCE_KEY,
+      JSON.stringify(sanitizeLocalProfile(profile)),
+    );
+  } catch {
+    // Storage may be unavailable; the current session still shows the change.
+  }
+}
+
+export function loadCanvasConfig(): CanvasAppearanceConfig {
+  return {
+    separate: loadCanvasSeparateFlag(),
+    profile: loadCanvasSeparateAppearance(),
+  };
+}
+
+export function saveCanvasConfig(config: CanvasAppearanceConfig): void {
+  saveCanvasSeparateFlag(config.separate);
+  saveCanvasSeparateAppearance(config.profile);
+}
+
 /// The version already announced on this device, so a release is only brought
 /// up once. An empty string means nothing has been announced yet.
 export function loadAlertedVersion(

@@ -235,8 +235,10 @@ jobs:
         run: |
           cd src-tauri
           CI=true npx tauri android init --ci
-          # init writes Tauri's placeholder launcher icon; this puts the app's
-          # own artwork into the generated project before Gradle runs.
+          # init writes Tauri's placeholder launcher icon and a manifest without
+          # the Wi-Fi multicast permission; this adds the app's own artwork, the
+          # permission and the API 36 target (Android 17 blocks LAN traffic for
+          # API 37 apps until a runtime permission is granted).
           bash ../scripts/android-icons.sh
           CI=true npx tauri android build --apk --target aarch64 armv7 x86_64
 

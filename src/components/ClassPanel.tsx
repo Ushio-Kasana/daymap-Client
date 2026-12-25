@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { errorText, invoke } from "../api";
+import { errorText, fileNameFromPath, invoke } from "../api";
 import {
   formatDueLabel,
   formatShortDate,
@@ -409,7 +409,7 @@ function ClassFileList({
         fileId: file.id,
         destination,
       });
-      setSaved(saved.split(/[\\/]/).pop() || file.name);
+      setSaved(fileNameFromPath(saved) || file.name);
     } catch (cause) {
       setError(errorText(cause));
     } finally {

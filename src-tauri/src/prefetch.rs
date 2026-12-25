@@ -24,6 +24,7 @@ use chrono::{Datelike, Duration, Local, NaiveDate};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Duration as StdDuration;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -31,6 +32,8 @@ use tauri::{AppHandle, Emitter, Manager};
 /// return to zero before each step, so it never competes with the page.
 static ACTIVE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// A reload asked for while another run was busy, kept for when it finishes.
+static PENDING_REFRESH: Mutex<Option<Option<String>>> = Mutex::new(None);
 
 /// Weeks either side of this one that are kept ready.
 const WEEKS_BACK: i64 = 4;
@@ -126,7 +129,7 @@ pub fn start(app: AppHandle) {
         if let Err(message) = fill(app.clone()).await {
             eprintln!("Offline prefetch stopped: {message}");
         }
-        RUNNING.store(false, Ordering::SeqCst);
+        finish_or_continue(app).await;
     });
 }
 
@@ -141,14 +144,43 @@ pub fn prefetch_timetable(app: AppHandle) {
 /// screen. Progress arrives as `cache-refresh-progress` events.
 pub fn start_refresh(app: AppHandle, section: Option<String>) {
     if RUNNING.swap(true, Ordering::SeqCst) {
+        // A quiet caching run is already busy: remember the reload and start it
+        // as soon as that run finishes instead of dropping the request.
+        if let Ok(mut pending) = PENDING_REFRESH.lock() {
+            *pending = Some(section);
+        }
         return;
     }
     tauri::async_runtime::spawn(async move {
         if let Err(message) = refresh(app.clone(), section).await {
             eprintln!("Reload stopped: {message}");
         }
-        RUNNING.store(false, Ordering::SeqCst);
+        finish_or_continue(app).await;
     });
+}
+
+/// Release the run flag, then start any reload that was asked for while busy.
+async fn finish_or_continue(app: AppHandle) {
+    loop {
+        RUNNING.store(false, Ordering::SeqCst);
+        // A reload may have arrived between the check and clearing the flag.
+        let pending = PENDING_REFRESH
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take());
+        let Some(section) = pending else {
+            return;
+        };
+        if RUNNING.swap(true, Ordering::SeqCst) {
+            if let Ok(mut guard) = PENDING_REFRESH.lock() {
+                *guard = Some(section);
+            }
+            return;
+        }
+        if let Err(message) = refresh(app.clone(), section).await {
+            eprintln!("Reload stopped: {message}");
+        }
+    }
 }
 
 #[tauri::command]
@@ -169,7 +201,7 @@ fn lesson_day(lesson: &DiaryItem) -> Option<String> {
 }
 
 async fn fill(app: AppHandle) -> Result<(), String> {
-    if !prefs::content_enabled(&app) {
+    if !prefs::content_enabled(&app) || crate::cache::is_disabled() {
         return Ok(());
     }
     let state = app.state::<AppState>();
@@ -228,7 +260,7 @@ async fn fill(app: AppHandle) -> Result<(), String> {
 
 /// The reload job: the section on screen first, then everything else.
 async fn refresh(app: AppHandle, section: Option<String>) -> Result<(), String> {
-    if !prefs::content_enabled(&app) {
+    if !prefs::content_enabled(&app) || crate::cache::is_disabled() {
         return Ok(());
     }
     let state = app.state::<AppState>();
@@ -240,10 +272,9 @@ async fn refresh(app: AppHandle, section: Option<String>) -> Result<(), String> 
     let today_key = today.format("%Y-%m-%d").to_string();
     let monday = today - Duration::days(today.weekday().num_days_from_monday() as i64);
 
-    let mut week_starts: Vec<NaiveDate> = Vec::new();
-    if focus == "timetable" {
-        week_starts.push(monday);
-    }
+    // This week comes first whichever page is open: it is the week the user is
+    // most likely to look at, and it answers faster than an older week.
+    let mut week_starts: Vec<NaiveDate> = vec![monday];
     for offset in -WEEKS_BACK..=WEEKS_FORWARD {
         let start = monday + Duration::weeks(offset);
         if !week_starts.contains(&start) {
@@ -297,8 +328,6 @@ async fn refresh(app: AppHandle, section: Option<String>) -> Result<(), String> 
     }
 
     let total = steps.len();
-    announce(&app, "Starting", 0, total, false, false);
-
     let mut done = 0;
     for step in steps {
         let label = match &step {
@@ -306,6 +335,9 @@ async fn refresh(app: AppHandle, section: Option<String>) -> Result<(), String> 
             Step::Week(start) => format!("Week of {}", start.format("%-d %b")),
             Step::Class(_, name) => format!("Class: {name}"),
         };
+        // Say what is running before waiting for it, so a slow step is named on
+        // screen instead of leaving the banner on the previous step.
+        announce(&app, &label, done, total, false, false);
         wait_until_idle().await;
         let result = match step {
             Step::Mailbox => refresh_mailbox(&app, state.inner(), &user).await,
@@ -315,7 +347,6 @@ async fn refresh(app: AppHandle, section: Option<String>) -> Result<(), String> 
             Step::Class(id, name) => fetch_class(&app, state.inner(), &user, id, name).await,
         };
         done += 1;
-        announce(&app, &label, done, total, false, false);
         // Signed out or offline: stop rather than repeat the failure.
         if result.is_err() {
             break;

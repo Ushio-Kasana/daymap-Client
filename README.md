@@ -126,6 +126,13 @@ Working today:
   happening, so a week or a class opens without a connection. Anything already saved in the
   current run is shown without a request; Daymap is asked again only for the reload button, a
   page that was never saved, a relaunch, or the first open of a page on a new day.
+- ✅ A **Canvas LMS** account on the same setup screen, next to Daymap. Canvas asks for the
+  address your university uses and an access token from Account → Settings; the token is
+  checked against Canvas before it is saved. Canvas then opens in the same interface as
+  Daymap, filled from Canvas: Overview, Tasks, Messages, Notices, a week Timetable and a
+  Courses page with scores and files, with work handed in by uploading a file from a task.
+  The two portals are kept apart — their own sign-in, their own keychain entry, their own
+  folder — and their pages are never mixed together.
 - ✅ A sample-data preview mode for looking around without an account.
 - ✅ Early iPhone and Android builds of the same interface: a floating tab bar, one pane at a
   time for Tasks, Messages and Notices, a phone-shaped sign-in page, and swipe-down refresh.
@@ -139,6 +146,10 @@ Working today:
 
 Planned for later sessions:
 
+- ☐ Switching between saved accounts, with more than one Daymap account and more than one
+  Canvas account signed in at once and one active account per portal.
+- ☐ A guest mode that signs in only until the app closes or the guest signs out, keeping
+  nothing on the computer and leaving saved accounts untouched.
 - ☐ Native desktop notifications for new tasks, messages and notices.
 - ☐ Contact export (CSV).
 - ☐ Optional menu-bar / tray behaviour.
@@ -243,8 +254,15 @@ Android, with JDK 21 and an Android SDK (platform tools, a platform, build tools
 export JAVA_HOME=/path/to/jdk-21 ANDROID_HOME=$HOME/Library/Android/sdk \
   NDK_HOME=$ANDROID_HOME/ndk/<version>
 npx tauri android init
+bash scripts/android-icons.sh
 npx tauri android build --apk --target aarch64
 ```
+
+`scripts/android-icons.sh` runs after `init` (the workflow does the same). Besides copying the
+launcher icons it adds `CHANGE_WIFI_MULTICAST_STATE` to the generated manifest so Android
+delivers the pairing and configuration-sync broadcasts, and sets `targetSdk` to 36 while
+compiling against API 37: Android 17 blocks local-network traffic for API 37 apps until a
+runtime permission is granted, which Daymap does not ask for yet.
 
 Tauri's environment check looks for `cmdline-tools/bin/sdkmanager`, which current
 cmdline-tools only ship under `latest/bin`; point that path at the real binary with a short
@@ -252,9 +270,9 @@ wrapper script. Release APKs come out unsigned, so run `zipalign -f 4` and then
 `apksigner sign --ks <keystore>` before `adb install`. A debug key is fine for testing.
 
 The build workflow produces both phone builds too: one universal Android APK (arm64, armv7 and
-x86_64 code in one file, `minSdkVersion` 24 — Android 7.0 — and `targetSdkVersion` 37 from
-`tauri.conf.json`, signed with the v2 and v3 APK signature schemes, which Android 7.0 already
-reads) and an
+x86_64 code in one file, `minSdkVersion` 24 — Android 7.0 — and `targetSdkVersion` 36 from
+the generated Gradle project, signed with the v2 and v3 APK signature schemes, which Android
+7.0 already reads) and an
 unsigned iOS IPA with a 15.0 deployment target. They are uploaded as workflow artifacts on
 every run and attached to the release when `release_tag` is set. Without the
 `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -317,10 +335,21 @@ offer.
   folder (mode 0600). It survives a restart and is removed when you sign out, but it is not
   protected the way a keychain entry is: anything that can read that app's private data can
   read it.
+- A Canvas token is only attached to requests for the Canvas address entered during setup. A
+  course file that Canvas serves from a pre-signed storage link is downloaded without it, and
+  downloads are capped at 200 MB.
+- A Canvas access token is stored in its own keychain entry, separate from the Daymap session,
+  so connecting or removing one never touches the other. It is only sent to the Canvas address
+  entered during setup, and an address that isn't HTTPS is refused. On Android, where there is
+  no keychain backend, it falls back to a file in the app's private data folder like the Daymap
+  session does.
 - **Share configuration** talks only to the other device on the same network; nothing is sent
   to Daymap or to any server. macOS and iOS ask for local-network permission the first time,
   and macOS 15 and later list the app under System Settings → Privacy & Security → Local
-  Network.
+  Network. The Android build targets API 36 so local-network broadcasts use the normal
+  Internet permission, and its manifest asks for `CHANGE_WIFI_MULTICAST_STATE` so the Wi-Fi
+  stack delivers them. Raising it to API 37 later needs an `ACCESS_LOCAL_NETWORK` runtime
+  permission request first.
 - Settings → **Clear keychain and cache** signs out, removes the saved session from
   the operating system keychain, and deletes all offline data. Your Daymap account is not
   changed.

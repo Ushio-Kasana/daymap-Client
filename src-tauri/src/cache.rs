@@ -8,8 +8,21 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
+
+/// A guest session keeps everything in memory: nothing is read from or written
+/// to the offline cache while this is set.
+static CACHE_DISABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_disabled(disabled: bool) {
+    CACHE_DISABLED.store(disabled, Ordering::SeqCst);
+}
+
+pub fn is_disabled() -> bool {
+    CACHE_DISABLED.load(Ordering::SeqCst)
+}
 
 const CACHE_VERSION: u32 = 1;
 const PEOPLE_VERSION: u32 = 2;
@@ -553,13 +566,39 @@ pub fn apply_cache_settings(app: &AppHandle) -> Result<(), String> {
 
 pub fn clear(app: &AppHandle) -> Result<(), String> {
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-    let Some(path) = cache_path(app) else {
-        return Ok(());
-    };
-    match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("Couldn't clear offline data: {error}")),
+    if let Some(path) = cache_path(app) {
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("Couldn't clear offline data: {error}")),
+        }
+    }
+    crate::canvas_cache::clear(app)
+}
+
+/// How much space the offline cache uses on this device.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheUsage {
+    pub total_bytes: u64,
+    pub data_bytes: u64,
+    pub file_bytes: u64,
+    pub file_count: usize,
+}
+
+#[tauri::command]
+pub fn cache_storage_usage(app: AppHandle) -> CacheUsage {
+    let (canvas_data, canvas_files, file_count) = crate::canvas_cache::usage(&app);
+    let daymap_data = cache_path(&app)
+        .and_then(|path| fs::metadata(path).ok())
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    let data_bytes = daymap_data + canvas_data;
+    CacheUsage {
+        total_bytes: data_bytes + canvas_files,
+        data_bytes,
+        file_bytes: canvas_files,
+        file_count,
     }
 }
 
@@ -875,6 +914,9 @@ fn update<F>(app: &AppHandle, user: &DaymapUser, mutate: F) -> Result<(), String
 where
     F: FnOnce(&mut OfflineCache),
 {
+    if is_disabled() {
+        return Ok(());
+    }
     let _guard = CACHE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut cache = read(app, user);
     mutate(&mut cache);
@@ -884,6 +926,9 @@ where
 
 fn read(app: &AppHandle, user: &DaymapUser) -> OfflineCache {
     let key = user_key(user);
+    if is_disabled() {
+        return OfflineCache::new(key);
+    }
     let Some(path) = cache_path(app) else {
         return OfflineCache::new(key);
     };

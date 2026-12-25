@@ -24,7 +24,13 @@ export function useNarrowScreen(): boolean {
     const update = () => setNarrow(query.matches);
     update();
     query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
+    // Some window managers and embedded browsers resize the viewport without
+    // firing the media query listener, so also check on a resize.
+    window.addEventListener("resize", update);
+    return () => {
+      query.removeEventListener("change", update);
+      window.removeEventListener("resize", update);
+    };
   }, []);
 
   return narrow;

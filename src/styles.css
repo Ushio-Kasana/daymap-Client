@@ -540,6 +540,21 @@ code {
   background: var(--bg);
 }
 
+/* Adding an account opens over the app, not in place of it, so the sheet is
+   on screen straight away and the page behind keeps its place. */
+.login-overlay {
+  position: fixed;
+  z-index: 120;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.login-overlay > .login-page {
+  width: 100%;
+  height: 100%;
+}
+
 .login-hero {
   position: relative;
   display: flex;
@@ -1482,6 +1497,11 @@ button.message-row:active {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
   gap: 14px;
   margin-bottom: 14px;
+}
+
+/* Stacked Overview sections read as separate cards, never one joined box. */
+.overview > .card + .card {
+  margin-top: 14px;
 }
 
 .card {
@@ -3293,6 +3313,7 @@ button.message-row:active {
 }
 
 .notice-card-top > span:first-child {
+  min-width: 0;
   overflow: hidden;
   color: var(--purple, #7b55d9);
   font-size: 9.5px;
@@ -5979,8 +6000,8 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
 }
 
 /* The phone's own top banner, revealed by the narrow layout. */
-/* The banner sits in the phone's own column: it takes up room instead of
-   covering the page, so nothing is ever hidden behind it. */
+/* The banner floats over the page as a small pill, so background caching
+   never pushes the page down or leaves an empty band at the top. */
 .phone-cache-slot,
 .phone-cache-banner {
   display: none;
@@ -5988,12 +6009,12 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
 
 @keyframes phone-banner-push {
   from {
-    max-height: 0;
     opacity: 0;
+    transform: translate(-50%, -6px);
   }
   to {
-    max-height: 88px;
     opacity: 1;
+    transform: translate(-50%, 0);
   }
 }
 
@@ -6063,18 +6084,27 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
   }
 
   /* Anything the app is doing — a reload, a first load, or the cache filling
-     itself in the background — opens a strip at the very top of the phone's
-     column. It is part of the layout, so the page is pushed down a little
-     rather than covered: every other line stays visible underneath it. */
+     itself in the background — shows as a small floating pill under the status
+     bar. It does not take up layout space, so the page stays exactly where it
+     was and no blank band opens at the top. */
   .phone-cache-slot {
+    position: fixed;
+    z-index: 46;
+    top: calc(env(safe-area-inset-top, 0px) + 6px);
+    left: 50%;
     display: block;
-    flex: 0 0 auto;
+    width: max-content;
+    max-width: calc(100% - 24px);
     overflow: hidden;
-    background: color-mix(in srgb, var(--panel) 88%, transparent);
+    transform: translateX(-50%);
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
     backdrop-filter: blur(18px) saturate(160%);
     -webkit-backdrop-filter: blur(18px) saturate(160%);
-    border-bottom: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
-    animation: phone-banner-push 210ms cubic-bezier(0.22, 1, 0.36, 1);
+    box-shadow: 0 6px 18px rgba(8, 14, 25, 0.14);
+    pointer-events: none;
+    animation: phone-banner-push 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .phone-cache-banner {
@@ -6082,7 +6112,7 @@ html[data-reduce-transparency] .app-shell.has-background .message-detail-panel {
     align-items: center;
     justify-content: center;
     gap: 7px;
-    padding: calc(env(safe-area-inset-top, 0px) + 5px) 14px 6px;
+    padding: 5px 12px 6px;
     color: var(--accent);
     font-size: 11px;
     font-weight: 570;
@@ -7204,6 +7234,33 @@ html[data-text-size="xlarge"] {
     font-size: 12px;
   }
 
+  .phone-profile-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    padding: 0;
+  }
+
+  .phone-profile-swap {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid var(--panel);
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    pointer-events: none;
+  }
+
   .phone-header-buttons {
     display: flex;
     gap: 6px;
@@ -7816,3 +7873,783 @@ html[data-native-tabbar] .app-shell > .sidebar {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Portal setup: Daymap or Canvas.
+   Both cards sit on the first setup screen, and the Canvas pages stay inside
+   their own layout so none of the Daymap styling has to change. */
+.provider-grid {
+  display: grid;
+  gap: 9px;
+  margin-top: 22px;
+}
+
+.provider-card {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  background: var(--panel-soft);
+  padding: 13px 14px;
+  text-align: left;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.provider-card:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--field);
+}
+
+.provider-card:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.provider-card:disabled {
+  opacity: 0.6;
+}
+
+.provider-icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.provider-icon.canvas {
+  background: color-mix(in srgb, #d63a2f 16%, transparent);
+  color: #d63a2f;
+}
+
+.provider-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.provider-body strong {
+  font-size: 13px;
+  font-weight: 660;
+}
+
+.provider-body span {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.provider-chevron {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--subtle);
+}
+
+.provider-back {
+  margin-bottom: 14px;
+}
+
+.field-label.spaced {
+  margin-top: 15px;
+}
+
+/* A field with no prefix, such as the Canvas token. */
+.school-field input.solo {
+  padding-left: 11px;
+}
+
+/* Canvas portal: the Daymap shell and rows, with the few pieces Canvas needs. */
+.canvas-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  padding: 9px 10px;
+}
+
+.canvas-toolbar-label {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--text);
+}
+
+.canvas-toolbar-count {
+  color: var(--subtle);
+  font-size: 11px;
+}
+
+/* Detail panes: Canvas reuses the Daymap task detail shape, so the same
+   measure and padding keep both portals lining up. */
+.task-detail-scroll {
+  min-height: 100%;
+}
+
+.task-detail-inner {
+  display: flex;
+  max-width: 760px;
+  flex-direction: column;
+  gap: 14px;
+  padding: 29px 31px 40px;
+}
+
+.task-detail-inner > h2 {
+  max-width: 680px;
+  margin: 0;
+  font-size: 26px;
+  font-weight: 740;
+  letter-spacing: -0.045em;
+  line-height: 1.12;
+}
+
+.canvas-heading {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 720;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.canvas-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.canvas-actions .primary-button,
+.canvas-actions .secondary-button {
+  width: auto;
+  margin-top: 0;
+}
+
+.course-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.canvas-course-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.canvas-course-chip {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-soft);
+  color: inherit;
+  font: inherit;
+  padding: 9px 10px;
+  text-align: left;
+}
+
+.canvas-course-chip:active {
+  opacity: 0.72;
+}
+
+.canvas-course-chip-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 580;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-course-chip svg {
+  flex: 0 0 auto;
+  color: var(--subtle);
+}
+
+.canvas-files-note {
+  margin-top: 3px;
+  color: var(--subtle);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.canvas-files-search {
+  margin-bottom: 12px;
+}
+
+.canvas-body {
+  white-space: pre-wrap;
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.62;
+}
+
+.canvas-saved {
+  color: #1d8a55;
+  font-size: 11.5px;
+}
+
+.canvas-status {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.canvas-status.done {
+  color: #1d8a55;
+}
+
+.canvas-thread-subject {
+  margin: 2px 0 4px;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+
+.canvas-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.canvas-message {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-soft);
+  padding: 11px 12px;
+}
+
+.canvas-message-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.canvas-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-soft);
+  padding: 12px;
+}
+
+.canvas-entry label {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.canvas-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--field);
+  padding: 9px 11px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.canvas-files {
+  max-width: 100%;
+  padding: 18px 23px 32px;
+}
+
+/* Preview mode: the setup form offers it under the token fields. */
+.preview-button.canvas-preview {
+  margin-top: 16px;
+}
+
+.canvas-due-week {
+  margin-top: 18px;
+}
+
+/* A day with nothing on it should not push the due list off the page. */
+.canvas-timetable .timetable-empty {
+  min-height: 240px;
+}
+
+.canvas-files.wide {
+  max-width: 790px;
+}
+
+/* Canvas page headings. Canvas uses the same phone layout as Daymap: no top
+   bar, each page carries its own heading and actions. */
+
+.canvas-files-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  margin: 2px 0 14px;
+}
+
+.canvas-files-head > div {
+  min-width: 0;
+}
+
+/* Course dropdown and completion bar at the top of Canvas Tasks. */
+.canvas-course-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-course-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.canvas-course-select {
+  width: 100%;
+  flex: none;
+  padding: 6px 8px;
+  font-size: 11px;
+  font-weight: 560;
+  text-transform: none;
+}
+
+.canvas-course-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-progress-track {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--field);
+}
+
+.canvas-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 240ms ease;
+}
+
+.canvas-course-progress small {
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.assignment-files-card .assignment-empty {
+  margin: 6px 0 0;
+}
+
+.canvas-course-files-count {
+  color: var(--subtle);
+  font-size: 10px;
+}
+
+/* The course list controls reuse the Daymap task controls box. */
+.task-controls > .canvas-toolbar {
+  border-bottom: 0;
+  padding: 0;
+}
+
+/* On the phone the course list gets the same centred title row as Tasks. */
+.task-controls > .phone-title-row {
+  width: 100%;
+}
+
+/* Submission boxes sit inside the task detail column, not inside another
+   bordered card. */
+.detail-card.canvas-entry {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+/* Canvas Settings holds the account actions, so the Account row is only a
+   desktop shortcut. On a phone the Settings tab reaches the same actions. */
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  .canvas-app .canvas-account-row {
+    display: none;
+  }
+}
+
+.canvas-account-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-account-actions .secondary-button,
+.canvas-account-actions .danger-button {
+  width: 100%;
+  justify-content: center;
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  .canvas-app .canvas-files {
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) 14px calc((var(--mobile-bar) + env(safe-area-inset-bottom, 0px) + 30px) * var(--bar-scale));
+  }
+
+  .canvas-app .canvas-files-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .canvas-app .canvas-files-head .secondary-button {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Saved accounts, guest markers and the compact Face ID switch. */
+.pill.guest {
+  background: color-mix(in srgb, #e28a22 18%, transparent);
+  color: #b26a10;
+}
+
+.demo-pill.guest-pill {
+  background: color-mix(in srgb, #e28a22 22%, transparent);
+  color: #8a4f08;
+}
+
+.accounts-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.accounts-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.accounts-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--field);
+}
+
+.accounts-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+
+.accounts-row-copy strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accounts-row-copy span {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.accounts-row .secondary-button,
+.accounts-row .danger-button {
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+
+.settings-switch.compact {
+  width: 34px;
+  height: 20px;
+}
+
+.settings-switch.compact span {
+  width: 14px;
+  height: 14px;
+}
+
+.settings-switch.compact.on span {
+  transform: translateX(14px);
+}
+
+.guest-button {
+  margin-top: 10px;
+}
+
+/* Profile swap button in the top bar and the sheet it opens. */
+.profile-switch-button {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 580;
+  padding: 0 10px 0 4px;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.profile-switch-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.profile-switch-avatar {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  font-size: 9px;
+  box-shadow: none;
+}
+
+.profile-switch-button > svg:last-child {
+  color: var(--muted);
+}
+
+.profile-switcher-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.profile-portal-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--field);
+  padding: 3px;
+}
+
+.profile-portal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 8px 10px;
+}
+
+.profile-portal.active {
+  background: var(--accent);
+  box-shadow: 0 4px 12px rgba(46, 102, 222, 0.2);
+  color: #fff;
+}
+
+.profile-portal:disabled:not(.active) {
+  opacity: 0.5;
+}
+
+.profile-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-group-title {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 680;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.profile-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.profile-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--field);
+  color: var(--text);
+  padding: 9px 10px;
+  text-align: left;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease;
+}
+
+.profile-row:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+
+.profile-row.open {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--border));
+  background: var(--accent-soft);
+}
+
+.profile-row:disabled {
+  cursor: default;
+}
+
+.profile-row-avatar {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, var(--field));
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 720;
+}
+
+.profile-row-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.profile-row-copy strong,
+.profile-row-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-row-copy strong {
+  font-size: 12.5px;
+  font-weight: 640;
+}
+
+.profile-row-copy span {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.profile-row-action {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.profile-add {
+  align-self: flex-start;
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+.profile-switcher .spinner {
+  width: 14px;
+  height: 14px;
+}
+
+/* Canvas token setup and offline notes. */
+.canvas-site-button {
+  width: 100%;
+  justify-content: center;
+  margin-top: 10px;
+  padding: 8px 11px;
+  font-size: 11px;
+}
+
+.canvas-token-steps {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.canvas-token-steps li + li {
+  margin-top: 2px;
+}
+
+.canvas-offline-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  border-radius: 9px;
+  margin: 16px 24px 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.42;
+  padding: 9px 12px;
+}
+
+.canvas-offline-note span {
+  flex: 1;
+}
+
+.canvas-error-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.canvas-error-actions .primary-button,
+.canvas-error-actions .secondary-button {
+  width: auto;
+  margin-top: 0;
+}
+

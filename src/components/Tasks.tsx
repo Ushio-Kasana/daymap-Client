@@ -6,7 +6,7 @@ import {
   type CSSProperties,
 } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { errorText, invoke, isTauri, openExternal } from "../api";
+import { errorText, fileNameFromPath, invoke, isTauri, openExternal } from "../api";
 import {
   formatDueLabel,
   formatFullStamp,
@@ -457,7 +457,7 @@ function TaskDetail({
       setUploading(true);
       await invoke("upload_assignment_file", { taskId: task.id, path });
       await load();
-      setActionMessage(`Uploaded ${path.split(/[\\/]/).pop() ?? "file"}`);
+      setActionMessage(`Uploaded ${fileNameFromPath(path)}`);
     } catch (cause) {
       setActionError(errorText(cause));
     } finally {
@@ -481,7 +481,7 @@ function TaskDetail({
         fileId: file.id,
         destination,
       });
-      setActionMessage(`Saved ${saved.split(/[\\/]/).pop() || file.name}`);
+      setActionMessage(`Saved ${fileNameFromPath(saved) || file.name}`);
     } catch (cause) {
       setActionError(errorText(cause));
     } finally {

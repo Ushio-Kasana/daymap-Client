@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorText, invoke, isTauri, listen, openExternal } from "../api";
+import { errorText, fileNameFromPath, invoke, isTauri, listen, openExternal } from "../api";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   decodeHtmlEntities,
@@ -534,7 +534,7 @@ export function MessageDetail({
       const next = [...attachments];
       for (const path of paths) {
         const id = await invoke<number>("upload_message_attachment", { path });
-        next.push({ id, name: path.split(/[\\/]/).pop() ?? "Attachment" });
+        next.push({ id, name: fileNameFromPath(path) });
         setAttachments([...next]);
       }
     } catch (cause) {
@@ -816,7 +816,7 @@ function ComposeModal({
       const next = [...attachments];
       for (const path of paths) {
         const id = await invoke<number>("upload_message_attachment", { path });
-        next.push({ id, name: path.split(/[\\/]/).pop() ?? "Attachment" });
+        next.push({ id, name: fileNameFromPath(path) });
         setAttachments([...next]);
       }
     } catch (cause) {

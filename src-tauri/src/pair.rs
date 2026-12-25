@@ -13,6 +13,7 @@
 //! are milliseconds from the device that made the change, so the most recent
 //! edit wins and an unchanged device never overwrites a newer one.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -27,6 +28,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::Notify;
 
+use crate::auth::{self, SavedDaymapAccount};
+use crate::canvas::{self, CanvasAccount};
 use crate::share::broadcast_targets;
 
 /// Pairing announces on its own port so it never competes with a one-off
@@ -45,9 +48,14 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(60);
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(6);
 const MAX_HANDSHAKE: usize = 16 * 1024;
 const MAX_DOCUMENT: usize = 8 * 1024 * 1024;
+const MAX_ACCOUNTS: usize = 256 * 1024;
+/// The account list only needs names and portal addresses, never a large
+/// catalogue, so a few hundred entries are enough for any one device.
+const MAX_SHARED_ACCOUNTS: usize = 200;
 
 static IDENTITY: Mutex<Option<Identity>> = Mutex::new(None);
 static DOCUMENT_LOCK: Mutex<()> = Mutex::new(());
+static ACCOUNT_SYNC_LOCK: Mutex<()> = Mutex::new(());
 static PAIR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PAIR_STOP: AtomicBool = AtomicBool::new(false);
 static SERVICE_STARTED: AtomicBool = AtomicBool::new(false);
@@ -83,6 +91,16 @@ struct StoredPair {
     paired_at: u64,
     #[serde(default)]
     last_sync: Option<u64>,
+    /// The last address this device reached the other one at. Kept so sync and
+    /// the one-off send/receive can talk to a paired device directly: iOS does
+    /// not deliver broadcasts without the multicast entitlement, so relying on
+    /// announcements alone is not reliable on a phone.
+    #[serde(default)]
+    addr: String,
+    /// The port the other device's sync listener last announced on, kept so
+    /// the **Sync accounts** button can ask it directly without waiting.
+    #[serde(default)]
+    sync_port: u16,
 }
 
 /// The pair as the interface shows it: no secret leaves the backend.
@@ -120,6 +138,94 @@ pub struct PairStatus {
 pub struct PairSession {
     code: String,
     expires_at: u64,
+}
+
+/// One account on a paired device. It carries only what the account list
+/// shows and what the other device needs to pre-fill sign-in; passwords and
+/// tokens never go into this structure.
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SharedAccounts {
+    #[serde(default)]
+    daymap: Vec<SharedDaymapAccount>,
+    #[serde(default)]
+    canvas: Vec<SharedCanvasAccount>,
+    /// Accounts removed on either device. The other device keeps its own
+    /// sign-in, but stops offering that account until a newer login brings it
+    /// back. Sharing these keeps both account lists equal after a removal.
+    #[serde(default)]
+    daymap_removed: BTreeMap<String, u64>,
+    #[serde(default)]
+    canvas_removed: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SharedDaymapAccount {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    updated_at: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SharedCanvasAccount {
+    #[serde(default)]
+    instance: String,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    user_id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    saved_at: String,
+    #[serde(default)]
+    updated_at: u64,
+}
+
+/// Local record of the account list revision plus the accounts removed on
+/// this device. Removals stay local: they only stop an older list from putting
+/// the same account back on this device.
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct AccountSyncState {
+    #[serde(default)]
+    revision: u64,
+    #[serde(default)]
+    daymap_removed: BTreeMap<String, u64>,
+    #[serde(default)]
+    canvas_removed: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReceivedAccounts {
+    added: usize,
+    updated: usize,
+    from: String,
+    name: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncReport {
+    devices: usize,
+    reached: usize,
+    added: usize,
+    updated: usize,
+}
+
+#[derive(Default)]
+struct MergeOutcome {
+    changed: bool,
+    added: usize,
+    updated: usize,
 }
 
 /// The configuration currently held for a sync, with the account it belongs to
@@ -175,7 +281,11 @@ struct PullRequest {
     #[serde(default)]
     updated_at: u64,
     #[serde(default)]
-    account: String,
+    accounts_updated_at: u64,
+    /// Set by the **Sync accounts** button. It lets accounts saved on the
+    /// other device come back even after this one removed them earlier.
+    #[serde(default)]
+    accounts_reset: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -186,9 +296,11 @@ struct PullReply {
     #[serde(default)]
     document: String,
     #[serde(default)]
-    account: String,
-    #[serde(default)]
     name: String,
+    #[serde(default)]
+    accounts_updated_at: u64,
+    #[serde(default)]
+    accounts: String,
 }
 
 /// Where the app keeps its own small files. Everything here is local: the
@@ -291,6 +403,47 @@ fn save_pairs(app: &AppHandle, pairs: &[StoredPair]) -> Result<(), String> {
     write_json(&pairs_path(app)?, &pairs.to_vec())
 }
 
+/// Remember where a paired device was last heard from. Returns true when the
+/// address is new, so the caller can announce straight back over it.
+fn remember_address(app: &AppHandle, id: &str, ip: std::net::IpAddr) -> bool {
+    let addr = ip.to_string();
+    let mut pairs = load_pairs(app);
+    let Some(pair) = pairs.iter_mut().find(|pair| pair.id == id) else {
+        return false;
+    };
+    if pair.addr == addr {
+        return false;
+    }
+    pair.addr = addr;
+    let _ = save_pairs(app, &pairs);
+    true
+}
+
+/// Remember both where the paired device was last heard from and the port its
+/// sync listener used, so a manual sync can reach it before the next announce.
+fn remember_endpoint(app: &AppHandle, id: &str, ip: std::net::IpAddr, port: u16) -> bool {
+    let addr = ip.to_string();
+    let mut pairs = load_pairs(app);
+    let Some(pair) = pairs.iter_mut().find(|pair| pair.id == id) else {
+        return false;
+    };
+    if pair.addr == addr && pair.sync_port == port {
+        return false;
+    }
+    pair.addr = addr;
+    pair.sync_port = port;
+    let _ = save_pairs(app, &pairs);
+    true
+}
+
+/// Addresses of paired devices, for announcing directly to them.
+pub(crate) fn peer_addresses(app: &AppHandle) -> Vec<std::net::IpAddr> {
+    load_pairs(app)
+        .iter()
+        .filter_map(|pair| pair.addr.parse().ok())
+        .collect()
+}
+
 /// Add a link, replacing any earlier one for the same device so pairing again
 /// repairs a link rather than leaving two secrets in place.
 fn store_pair(app: &AppHandle, pair: StoredPair) -> Result<(), String> {
@@ -331,6 +484,523 @@ fn store_document(app: &AppHandle, incoming: &StoredDocument) -> Result<bool, St
     }
     write_json(&document_path(app)?, incoming)?;
     Ok(true)
+}
+
+fn account_sync_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app_dir(app)?.join("account-sync.json"))
+}
+
+fn save_account_sync_state(app: &AppHandle, state: &AccountSyncState) -> Result<(), String> {
+    write_json(&account_sync_path(app)?, state)
+}
+
+fn has_any_saved_account(app: &AppHandle) -> bool {
+    let daymap = auth::accounts_file(app);
+    let canvas = canvas::accounts_file(app).unwrap_or_default();
+    !daymap.accounts.is_empty() || !canvas.accounts.is_empty()
+}
+
+/// The revision starts above zero when accounts already exist, so two devices
+/// updated from an older build still swap their lists once after pairing.
+fn load_account_sync_state(app: &AppHandle) -> AccountSyncState {
+    let Ok(path) = account_sync_path(app) else {
+        return AccountSyncState::default();
+    };
+    if let Some(state) = read_json::<AccountSyncState>(&path) {
+        return state;
+    }
+    let state = AccountSyncState {
+        revision: if has_any_saved_account(app) {
+            now_ms().max(1)
+        } else {
+            0
+        },
+        ..AccountSyncState::default()
+    };
+    let _ = save_account_sync_state(app, &state);
+    state
+}
+
+fn clean_account_text(value: &str, max: usize) -> String {
+    value
+        .trim()
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(max)
+        .collect()
+}
+
+fn prune_tombstones(removed: &mut BTreeMap<String, u64>) {
+    if removed.len() <= MAX_SHARED_ACCOUNTS {
+        return;
+    }
+    let mut entries: Vec<(String, u64)> = removed.iter().map(|(key, at)| (key.clone(), *at)).collect();
+    entries.sort_by(|left, right| right.1.cmp(&left.1));
+    *removed = entries.into_iter().take(MAX_SHARED_ACCOUNTS).collect();
+}
+
+/// The account list this device offers to its pair: no tokens, no biometric
+/// flags and no school data beyond the name and portal address already shown
+/// in the account switcher. Removals on this device are applied before the
+/// list is built so a removed account is not sent back out.
+fn account_snapshot(app: &AppHandle) -> (u64, SharedAccounts) {
+    let Ok(_guard) = ACCOUNT_SYNC_LOCK.lock() else {
+        return (0, SharedAccounts::default());
+    };
+    let state = load_account_sync_state(app);
+    let mut list = SharedAccounts::default();
+    for entry in auth::accounts_file(app).accounts {
+        if state
+            .daymap_removed
+            .get(&entry.id)
+            .is_some_and(|removed_at| entry.updated_at <= *removed_at)
+        {
+            continue;
+        }
+        list.daymap.push(SharedDaymapAccount {
+            id: clean_account_text(&entry.id, 200),
+            name: clean_account_text(&entry.name, 120),
+            detail: clean_account_text(&entry.detail, 160),
+            updated_at: entry.updated_at,
+        });
+    }
+    if let Ok(file) = canvas::accounts_file(app) {
+        for entry in file.accounts {
+            let key = canvas::account_key(&entry);
+            if state
+                .canvas_removed
+                .get(&key)
+                .is_some_and(|removed_at| entry.updated_at <= *removed_at)
+            {
+                continue;
+            }
+            list.canvas.push(SharedCanvasAccount {
+                instance: clean_account_text(&entry.instance, 160),
+                base_url: clean_account_text(&entry.base_url, 300),
+                user_id: clean_account_text(&entry.user_id, 80),
+                name: clean_account_text(&entry.name, 120),
+                saved_at: clean_account_text(&entry.saved_at, 64),
+                updated_at: entry.updated_at,
+            });
+        }
+    }
+    list.daymap.sort_by(|left, right| left.id.cmp(&right.id));
+    list.canvas
+        .sort_by(|left, right| (&left.base_url, &left.user_id).cmp(&(&right.base_url, &right.user_id)));
+    list.daymap.truncate(MAX_SHARED_ACCOUNTS);
+    list.canvas.truncate(MAX_SHARED_ACCOUNTS);
+    list.daymap_removed = state.daymap_removed;
+    list.canvas_removed = state.canvas_removed;
+    (state.revision, list)
+}
+
+fn account_sync_revision(app: &AppHandle) -> u64 {
+    match ACCOUNT_SYNC_LOCK.lock() {
+        Ok(_guard) => load_account_sync_state(app).revision,
+        Err(_) => 0,
+    }
+}
+
+/// Called after this device signs in to an account. Bumping the list revision
+/// makes the next announcement offer the new list to the paired device.
+pub(crate) fn accounts_changed(app: &AppHandle) {
+    let Ok(_guard) = ACCOUNT_SYNC_LOCK.lock() else {
+        return;
+    };
+    let mut state = load_account_sync_state(app);
+    state.revision = now_ms().max(state.revision.saturating_add(1));
+    let _ = save_account_sync_state(app, &state);
+    drop(_guard);
+    wake().notify_one();
+}
+
+/// A fresh sign-in on this device replaces an older local removal, so the
+/// account can join the shared list again.
+pub(crate) fn clear_account_removed(app: &AppHandle, portal: &str, key: &str) {
+    if key.is_empty() {
+        return;
+    }
+    let Ok(_guard) = ACCOUNT_SYNC_LOCK.lock() else {
+        return;
+    };
+    let mut state = load_account_sync_state(app);
+    let removed = if portal == "canvas" {
+        state.canvas_removed.remove(key).is_some()
+    } else {
+        state.daymap_removed.remove(key).is_some()
+    };
+    if removed {
+        let _ = save_account_sync_state(app, &state);
+    }
+}
+
+/// Remember an account removed on this device so an older list from the pair
+/// does not add it back. The removal stays on this device.
+pub(crate) fn note_account_removed(app: &AppHandle, portal: &str, key: &str) {
+    let key = clean_account_text(key, 300);
+    if key.is_empty() {
+        return;
+    }
+    let Ok(_guard) = ACCOUNT_SYNC_LOCK.lock() else {
+        return;
+    };
+    let mut state = load_account_sync_state(app);
+    let at = now_ms().max(1);
+    if portal == "canvas" {
+        state.canvas_removed.insert(key, at);
+        prune_tombstones(&mut state.canvas_removed);
+    } else {
+        state.daymap_removed.insert(key, at);
+        prune_tombstones(&mut state.daymap_removed);
+    }
+    state.revision = at.max(state.revision.saturating_add(1));
+    let _ = save_account_sync_state(app, &state);
+    drop(_guard);
+    wake().notify_one();
+}
+
+/// Forget which accounts this device removed, so the next merge can bring them
+/// back from the paired device that still has them. The **Sync accounts**
+/// button calls this on both sides of the link.
+fn reset_account_removals(app: &AppHandle) -> bool {
+    let Ok(_guard) = ACCOUNT_SYNC_LOCK.lock() else {
+        return false;
+    };
+    let mut state = load_account_sync_state(app);
+    if state.daymap_removed.is_empty() && state.canvas_removed.is_empty() {
+        return false;
+    }
+    state.daymap_removed.clear();
+    state.canvas_removed.clear();
+    state.revision = now_ms().max(state.revision.saturating_add(1));
+    let _ = save_account_sync_state(app, &state);
+    drop(_guard);
+    wake().notify_one();
+    true
+}
+
+/// Merge an account list from a paired device. Accounts already signed in on
+/// this device keep their own session; new accounts are added as needing a
+/// sign-in here. When both devices have the same account, the newest login's
+/// name and school details win.
+fn merge_shared_accounts(
+    app: &AppHandle,
+    incoming: &SharedAccounts,
+    incoming_revision: u64,
+) -> Result<MergeOutcome, String> {
+    let _guard = ACCOUNT_SYNC_LOCK
+        .lock()
+        .map_err(|_| "Couldn't update the shared accounts.".to_string())?;
+    let mut state = load_account_sync_state(app);
+    let mut outcome = MergeOutcome::default();
+    let mut state_changed = false;
+
+    // Removals travel too. Store them first so an account the other device
+    // removed is not added back, while a newer login can still bring it back.
+    for (key, at) in incoming.daymap_removed.iter().take(MAX_SHARED_ACCOUNTS) {
+        let key = clean_account_text(key, 200);
+        if key.is_empty() || *at == 0 {
+            continue;
+        }
+        let replace = state
+            .daymap_removed
+            .get(&key)
+            .map_or(true, |existing| *at > *existing);
+        if replace {
+            state.daymap_removed.insert(key, *at);
+            state_changed = true;
+            outcome.changed = true;
+        }
+    }
+    for (raw_key, at) in incoming.canvas_removed.iter().take(MAX_SHARED_ACCOUNTS) {
+        let parts: Vec<&str> = raw_key.splitn(2, '|').collect();
+        if parts.len() != 2 || *at == 0 {
+            continue;
+        }
+        let base_url = clean_account_text(parts[0], 300);
+        let user_id = clean_account_text(parts[1], 80);
+        if !base_url.starts_with("https://") || base_url.len() <= 8 || user_id.is_empty() {
+            continue;
+        }
+        let key = format!("{base_url}|{user_id}");
+        let replace = state
+            .canvas_removed
+            .get(&key)
+            .map_or(true, |existing| *at > *existing);
+        if replace {
+            state.canvas_removed.insert(key, *at);
+            state_changed = true;
+            outcome.changed = true;
+        }
+    }
+    prune_tombstones(&mut state.daymap_removed);
+    prune_tombstones(&mut state.canvas_removed);
+
+    let mut daymap_file = auth::accounts_file(app);
+    let mut daymap_changed = false;
+    for entry in incoming.daymap.iter().take(MAX_SHARED_ACCOUNTS) {
+        let id = clean_account_text(&entry.id, 200);
+        if id.is_empty() {
+            continue;
+        }
+        let name = clean_account_text(&entry.name, 120);
+        let name = if name.is_empty() {
+            "Daymap account".to_string()
+        } else {
+            name
+        };
+        let detail = clean_account_text(&entry.detail, 160);
+        let updated_at = entry.updated_at;
+        if let Some(removed_at) = state.daymap_removed.get(&id).copied() {
+            if updated_at <= removed_at {
+                continue;
+            }
+            state.daymap_removed.remove(&id);
+            state_changed = true;
+        }
+        if let Some(local) = daymap_file.accounts.iter_mut().find(|item| item.id == id) {
+            let newer = updated_at > local.updated_at
+                || (updated_at == local.updated_at
+                    && (local.name != name || local.detail != detail));
+            if newer
+                && (local.name != name
+                    || local.detail != detail
+                    || local.updated_at != updated_at)
+            {
+                local.name = name;
+                local.detail = detail;
+                local.updated_at = updated_at;
+                outcome.updated += 1;
+                outcome.changed = true;
+                daymap_changed = true;
+            }
+        } else {
+            daymap_file.accounts.push(SavedDaymapAccount {
+                id,
+                name,
+                detail,
+                biometric: true,
+                needs_sign_in: true,
+                updated_at,
+            });
+            outcome.added += 1;
+            outcome.changed = true;
+            daymap_changed = true;
+        }
+    }
+    // A shared placeholder removed by the other device goes away here too;
+    // an account signed in on this device keeps its session and simply stops
+    // being offered to the pair until this device signs in to it again.
+    let daymap_rows = daymap_file.accounts.len();
+    daymap_file.accounts.retain(|local| {
+        if !local.needs_sign_in {
+            return true;
+        }
+        !state
+            .daymap_removed
+            .get(&local.id)
+            .is_some_and(|removed_at| local.updated_at <= *removed_at)
+    });
+    if daymap_file.accounts.len() != daymap_rows {
+        outcome.changed = true;
+        daymap_changed = true;
+    }
+    // A tombstone older than an account this device still has was superseded
+    // by a newer login and no longer removes anything.
+    let daymap_tombstones = state.daymap_removed.len();
+    state.daymap_removed.retain(|id, removed_at| {
+        !daymap_file
+            .accounts
+            .iter()
+            .any(|local| &local.id == id && local.updated_at > *removed_at)
+    });
+    if state.daymap_removed.len() != daymap_tombstones {
+        state_changed = true;
+    }
+    let incoming_daymap: Vec<(String, u64)> = incoming
+        .daymap
+        .iter()
+        .take(MAX_SHARED_ACCOUNTS)
+        .filter_map(|entry| {
+            let id = clean_account_text(&entry.id, 200);
+            (!id.is_empty()).then_some((id, entry.updated_at))
+        })
+        .collect();
+    for local in &daymap_file.accounts {
+        if state
+            .daymap_removed
+            .get(&local.id)
+            .is_some_and(|removed_at| local.updated_at <= *removed_at)
+        {
+            continue;
+        }
+        match incoming_daymap.iter().find(|(id, _)| id == &local.id) {
+            None => outcome.changed = true,
+            Some((_, remote_at)) if local.updated_at > *remote_at => outcome.changed = true,
+            _ => {}
+        }
+    }
+    if daymap_changed {
+        auth::save_accounts_file(app, &daymap_file)?;
+    }
+
+    let mut canvas_file = canvas::accounts_file(app)?;
+    let mut canvas_changed = false;
+    for entry in incoming.canvas.iter().take(MAX_SHARED_ACCOUNTS) {
+        let base_url = clean_account_text(&entry.base_url, 300);
+        let user_id = clean_account_text(&entry.user_id, 80);
+        if !base_url.starts_with("https://") || base_url.len() <= 8 || user_id.is_empty() {
+            continue;
+        }
+        let mut instance = clean_account_text(&entry.instance, 160);
+        if instance.is_empty() {
+            instance = base_url
+                .trim_start_matches("https://")
+                .trim_end_matches('/')
+                .to_string();
+        }
+        let name = clean_account_text(&entry.name, 120);
+        let name = if name.is_empty() {
+            "Canvas user".to_string()
+        } else {
+            name
+        };
+        let saved_at = clean_account_text(&entry.saved_at, 64);
+        let updated_at = entry.updated_at;
+        let key = format!("{base_url}|{user_id}");
+        if let Some(removed_at) = state.canvas_removed.get(&key).copied() {
+            if updated_at <= removed_at {
+                continue;
+            }
+            state.canvas_removed.remove(&key);
+            state_changed = true;
+        }
+        if let Some(local) = canvas_file
+            .accounts
+            .iter_mut()
+            .find(|item| canvas::account_key(item) == key)
+        {
+            let newer = updated_at > local.updated_at
+                || (updated_at == local.updated_at
+                    && (local.name != name || local.instance != instance));
+            if newer
+                && (local.name != name
+                    || local.instance != instance
+                    || local.updated_at != updated_at)
+            {
+                local.name = name;
+                local.instance = instance;
+                local.updated_at = updated_at;
+                outcome.updated += 1;
+                outcome.changed = true;
+                canvas_changed = true;
+            }
+        } else {
+            canvas_file.accounts.push(CanvasAccount {
+                instance,
+                base_url,
+                user_id,
+                name,
+                saved_at: if saved_at.is_empty() {
+                    chrono::Utc::now().to_rfc3339()
+                } else {
+                    saved_at
+                },
+                biometric: true,
+                needs_sign_in: true,
+                updated_at,
+            });
+            outcome.added += 1;
+            outcome.changed = true;
+            canvas_changed = true;
+        }
+    }
+    let canvas_rows = canvas_file.accounts.len();
+    canvas_file.accounts.retain(|local| {
+        if !local.needs_sign_in {
+            return true;
+        }
+        let key = canvas::account_key(local);
+        !state
+            .canvas_removed
+            .get(&key)
+            .is_some_and(|removed_at| local.updated_at <= *removed_at)
+    });
+    if canvas_file.accounts.len() != canvas_rows {
+        outcome.changed = true;
+        canvas_changed = true;
+    }
+    let canvas_tombstones = state.canvas_removed.len();
+    state.canvas_removed.retain(|key, removed_at| {
+        !canvas_file
+            .accounts
+            .iter()
+            .any(|local| &canvas::account_key(local) == key && local.updated_at > *removed_at)
+    });
+    if state.canvas_removed.len() != canvas_tombstones {
+        state_changed = true;
+    }
+    let incoming_canvas: Vec<(String, u64)> = incoming
+        .canvas
+        .iter()
+        .take(MAX_SHARED_ACCOUNTS)
+        .filter_map(|entry| {
+            let base_url = clean_account_text(&entry.base_url, 300);
+            let user_id = clean_account_text(&entry.user_id, 80);
+            if !base_url.starts_with("https://") || base_url.len() <= 8 || user_id.is_empty() {
+                return None;
+            }
+            Some((format!("{base_url}|{user_id}"), entry.updated_at))
+        })
+        .collect();
+    for local in &canvas_file.accounts {
+        let key = canvas::account_key(local);
+        if state
+            .canvas_removed
+            .get(&key)
+            .is_some_and(|removed_at| local.updated_at <= *removed_at)
+        {
+            continue;
+        }
+        match incoming_canvas.iter().find(|(item, _)| item == &key) {
+            None => outcome.changed = true,
+            Some((_, remote_at)) if local.updated_at > *remote_at => outcome.changed = true,
+            _ => {}
+        }
+    }
+    if canvas_changed {
+        canvas::write_accounts(app, &canvas_file)?;
+    }
+
+    // If this device remembers a removal newer than the copy the other side
+    // sent, offer the merged list again so the other side learns about it.
+    let tombstones_ahead = state.daymap_removed.iter().any(|(key, at)| {
+        incoming
+            .daymap_removed
+            .get(key)
+            .map_or(true, |remote_at| *at > *remote_at)
+    }) || state.canvas_removed.iter().any(|(key, at)| {
+        incoming
+            .canvas_removed
+            .get(key)
+            .map_or(true, |remote_at| *at > *remote_at)
+    });
+    if tombstones_ahead {
+        outcome.changed = true;
+    }
+
+    let before = state.revision;
+    if outcome.changed {
+        state.revision = now_ms()
+            .max(state.revision.saturating_add(1))
+            .max(incoming_revision.saturating_add(1));
+    } else {
+        state.revision = state.revision.max(incoming_revision);
+    }
+    if state.revision != before || state_changed {
+        save_account_sync_state(app, &state)?;
+    }
+    Ok(outcome)
 }
 
 fn status(app: &AppHandle) -> Result<PairStatus, String> {
@@ -476,12 +1146,89 @@ pub fn sync_set_document(
     Ok(())
 }
 
+/// The configuration the background service already holds. It can receive a
+/// newer document before the interface has mounted its listener, so the
+/// interface reads it back on start instead of relying on the event alone.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldDocument {
+    account: String,
+    document: String,
+    updated_at: u64,
+}
+
+#[tauri::command]
+pub fn sync_held_document(app: AppHandle) -> Result<Option<HeldDocument>, String> {
+    Ok(load_document(&app).and_then(|held| {
+        if held.document.is_empty() {
+            None
+        } else {
+            Some(HeldDocument {
+                account: held.account,
+                document: held.document,
+                updated_at: held.updated_at,
+            })
+        }
+    }))
+}
+
 /// Try to reach the linked device now instead of waiting for the next
 /// announcement.
 #[tauri::command]
 pub fn sync_nudge(app: AppHandle) {
     let _ = app;
     wake().notify_one();
+}
+
+/// Ask every paired device for its account list now, merge what it has, and
+/// then announce this device's list so a newer login reaches the other side
+/// straight away. `reached` says how many devices answered; when none could be
+/// reached the background sync still finishes the swap once they meet.
+#[tauri::command]
+pub async fn sync_accounts_now(app: AppHandle) -> Result<AccountSyncReport, String> {
+    let me = identity(&app)?;
+    let pairs = load_pairs(&app);
+    if pairs.is_empty() {
+        return Err("Pair a device first.".to_string());
+    }
+    // This is an explicit request to match the other device's list, so an
+    // account removed here earlier comes back if the other device still has it.
+    reset_account_removals(&app);
+    let mut report = AccountSyncReport {
+        devices: pairs.len(),
+        reached: 0,
+        added: 0,
+        updated: 0,
+    };
+    for pair in pairs {
+        if pair.sync_port == 0 {
+            continue;
+        }
+        let Ok(address) = pair.addr.parse::<std::net::IpAddr>() else {
+            continue;
+        };
+        // Ask for the full list (revision 0) and skip the configuration
+        // document, so this button only moves accounts. The merge keeps the
+        // newest login's details either way.
+        if let Ok(result) = pull(
+            &app,
+            address,
+            pair.sync_port,
+            &pair,
+            u64::MAX,
+            0,
+            true,
+            &me,
+        )
+        .await
+        {
+            report.reached += 1;
+            report.added += result.added;
+            report.updated += result.updated;
+        }
+    }
+    wake().notify_one();
+    Ok(report)
 }
 
 /// Start the background service once per run. It is harmless when nothing is
@@ -537,7 +1284,7 @@ async fn host_pairing(app: &AppHandle, me: &Identity, code: String) -> Result<()
         }
 
         match tokio::time::timeout(Duration::from_millis(500), listener.accept()).await {
-            Ok(Ok((mut stream, _peer))) => {
+            Ok(Ok((mut stream, peer))) => {
                 let hello = tokio::time::timeout(
                     Duration::from_secs(5),
                     read_blob(&mut stream, MAX_HANDSHAKE),
@@ -566,6 +1313,8 @@ async fn host_pairing(app: &AppHandle, me: &Identity, code: String) -> Result<()
                         secret: secret.clone(),
                         paired_at: now_ms(),
                         last_sync: None,
+                        addr: peer.ip().to_string(),
+                        sync_port: 0,
                     },
                 )?;
                 let reply = serde_json::json!({
@@ -575,6 +1324,7 @@ async fn host_pairing(app: &AppHandle, me: &Identity, code: String) -> Result<()
                     "name": me.name,
                 });
                 write_blob(&mut stream, reply.to_string().as_bytes(), MAX_HANDSHAKE).await?;
+                accounts_changed(app);
                 let _ = app.emit(
                     "pair-completed",
                     PairView {
@@ -668,8 +1418,11 @@ async fn join_pairing(app: &AppHandle, code: &str) -> Result<PairView, String> {
             secret: reply.secret,
             paired_at: now_ms(),
             last_sync: None,
+            addr: from.ip().to_string(),
+            sync_port: 0,
         };
         store_pair(app, pair.clone())?;
+        accounts_changed(app);
         let view = PairView::from(&pair);
         let _ = app.emit("pair-completed", view.clone());
         let _ = app.emit("pair-changed", status(app)?);
@@ -754,51 +1507,65 @@ async fn service(app: AppHandle) {
     }
 }
 
-/// Say which configuration this device holds and where to reach it.
+/// Say which configuration and account list this device holds and where to
+/// reach it.
 async fn announce(app: &AppHandle, socket: &UdpSocket, port: u16) -> Result<(), String> {
     let me = identity(app)?;
     let updated_at = load_document(app).map(|held| held.updated_at).unwrap_or(0);
+    let accounts_updated_at = account_sync_revision(app);
     let text = format!(
-        "{MAGIC_SYNC} {PROTOCOL} {port} {} {updated_at} {}\n",
+        "{MAGIC_SYNC} {PROTOCOL} {port} {} {updated_at} {accounts_updated_at} {}\n",
         me.id, me.name
     );
+    let bytes = text.as_bytes();
     for target in broadcast_targets() {
-        let _ = socket
-            .send_to(text.as_bytes(), (target, SYNC_PORT))
-            .await;
+        let _ = socket.send_to(bytes, (target, SYNC_PORT)).await;
+    }
+    // A paired phone may not hear broadcasts, so announce straight to the
+    // addresses paired devices were last reached at as well.
+    for address in peer_addresses(app) {
+        let _ = socket.send_to(bytes, (address, SYNC_PORT)).await;
     }
     Ok(())
 }
 
-/// What a device puts on the network: how to reach it and how new its
-/// configuration is.
+/// What a device puts on the network: how to reach it, how new its
+/// configuration is and how new its shared account list is.
 struct Announcement {
     port: u16,
     id: String,
     updated_at: u64,
+    accounts_updated_at: u64,
 }
 
-/// `<MAGIC> <protocol> <port> <id> <revision> <name>`. The name is last and may
-/// contain spaces, so it is left in the final piece and the revision is read
-/// from the fifth — reading four fields and expecting the revision there is
-/// what once made every announcement look unreadable and stopped all syncing.
+/// `<MAGIC> <protocol> <port> <id> <revision> <accounts-revision> <name>`.
+/// The name is last and may contain spaces. Older builds send only one
+/// revision before the name; their announcements are still read with the
+/// account revision left at zero.
 fn parse_sync_announcement(text: &str) -> Option<Announcement> {
-    let mut parts = text.trim().splitn(6, ' ');
+    let mut parts = text.trim().splitn(7, ' ');
     if parts.next() != Some(MAGIC_SYNC) || parts.next() != Some(PROTOCOL) {
         return None;
     }
     let port = parts.next()?.parse::<u16>().ok()?;
     let id = parts.next()?.to_string();
     let updated_at = parts.next()?.parse::<u64>().ok()?;
+    let sixth = parts.next()?;
+    let rest = parts.next();
+    let accounts_updated_at = match (sixth.parse::<u64>(), rest) {
+        (Ok(revision), Some(_)) => revision,
+        _ => 0,
+    };
     Some(Announcement {
         port,
         id,
         updated_at,
+        accounts_updated_at,
     })
 }
 
-/// A paired device said how new its configuration is. Ask for it when it is
-/// newer than the one held here.
+/// A paired device said how new its configuration and account list are. Ask
+/// for whichever is newer than the copy held here.
 async fn consider_announcement(
     app: &AppHandle,
     text: &str,
@@ -819,11 +1586,28 @@ async fn consider_announcement(
     else {
         return Ok(());
     };
+    // Learn the address and port even when nothing is newer: the next
+    // announcement and the Sync accounts button can then go straight there.
+    if remember_endpoint(app, &pair.id, from, announcement.port) {
+        wake().notify_one();
+    }
     let mine = load_document(app).map(|held| held.updated_at).unwrap_or(0);
-    if announcement.updated_at <= mine {
+    let mine_accounts = account_sync_revision(app);
+    if announcement.updated_at <= mine && announcement.accounts_updated_at <= mine_accounts {
         return Ok(());
     }
-    pull(app, from, announcement.port, &pair, mine, &me).await
+    pull(
+        app,
+        from,
+        announcement.port,
+        &pair,
+        mine,
+        mine_accounts,
+        false,
+        &me,
+    )
+    .await?;
+    Ok(())
 }
 
 async fn pull(
@@ -831,9 +1615,11 @@ async fn pull(
     address: std::net::IpAddr,
     port: u16,
     pair: &StoredPair,
-    mine: u64,
+    mine_config: u64,
+    mine_accounts: u64,
+    reset_removals: bool,
     me: &Identity,
-) -> Result<(), String> {
+) -> Result<AccountSyncReport, String> {
     let mut stream = tokio::time::timeout(
         Duration::from_secs(4),
         TcpStream::connect((address, port)),
@@ -842,60 +1628,93 @@ async fn pull(
     .map_err(|_| "The other device didn't answer in time.".to_string())?
     .map_err(|error| format!("Couldn't reach the other device: {error}"))?;
 
-    // A paired device signed into another Daymap account must not replace this
-    // one's configuration, so the account travels with the request and is
-    // checked on both sides.
-    let account = load_document(app)
-        .map(|held| held.account)
-        .unwrap_or_default();
+    // The configuration is device-wide, so the account tag only stays in the
+    // request for builds that still expect the field.
     let request = serde_json::json!({
         "kind": "pull",
         "id": me.id,
         "secret": pair.secret,
-        "updatedAt": mine,
-        "account": account,
+        "updatedAt": mine_config,
+        "accountsUpdatedAt": mine_accounts,
+        "accountsReset": reset_removals,
+        "account": "shared",
     });
     write_blob(&mut stream, request.to_string().as_bytes(), MAX_HANDSHAKE).await?;
-    let reply = read_blob(&mut stream, MAX_DOCUMENT + MAX_HANDSHAKE).await?;
+    let reply = read_blob(
+        &mut stream,
+        MAX_DOCUMENT + MAX_ACCOUNTS + MAX_HANDSHAKE,
+    )
+    .await?;
     let reply: PullReply = serde_json::from_slice(&reply)
         .map_err(|_| "The other device sent something unreadable.".to_string())?;
-    if reply.document.is_empty() || reply.updated_at <= mine {
-        return Ok(());
-    }
-    if !account.is_empty() && !reply.account.is_empty() && account != reply.account {
-        return Ok(());
+    let from_name = if reply.name.is_empty() {
+        pair.name.clone()
+    } else {
+        reply.name.clone()
+    };
+    let mut report = AccountSyncReport {
+        devices: 1,
+        reached: 1,
+        added: 0,
+        updated: 0,
+    };
+    let mut changed = false;
+
+    if !reply.document.is_empty() && reply.updated_at > mine_config {
+        let incoming = StoredDocument {
+            account: "shared".to_string(),
+            document: reply.document.clone(),
+            updated_at: reply.updated_at,
+        };
+        if store_document(app, &incoming)? {
+            changed = true;
+            let _ = app.emit(
+                "pair-config-received",
+                ReceivedDocument {
+                    account: incoming.account,
+                    document: incoming.document,
+                    updated_at: incoming.updated_at,
+                    from: pair.id.clone(),
+                    name: from_name.clone(),
+                },
+            );
+        }
     }
 
-    let incoming = StoredDocument {
-        account: reply.account,
-        document: reply.document.clone(),
-        updated_at: reply.updated_at,
-    };
-    if !store_document(app, &incoming)? {
-        return Ok(());
+    if !reply.accounts.is_empty() {
+        if let Ok(incoming) = serde_json::from_str::<SharedAccounts>(&reply.accounts) {
+            let outcome = merge_shared_accounts(app, &incoming, reply.accounts_updated_at)?;
+            report.added = outcome.added;
+            report.updated = outcome.updated;
+            if outcome.changed {
+                changed = true;
+                let _ = app.emit(
+                    "pair-accounts-received",
+                    ReceivedAccounts {
+                        added: outcome.added,
+                        updated: outcome.updated,
+                        from: pair.id.clone(),
+                        name: from_name,
+                    },
+                );
+                // Offer the merged list straight away so the other device
+                // gets any accounts only this one had.
+                wake().notify_one();
+            }
+        }
     }
-    touch_pair(app, pair);
-    let _ = app.emit(
-        "pair-config-received",
-        ReceivedDocument {
-            account: incoming.account,
-            document: incoming.document,
-            updated_at: incoming.updated_at,
-            from: pair.id.clone(),
-            name: if reply.name.is_empty() {
-                pair.name.clone()
-            } else {
-                reply.name
-            },
-        },
-    );
-    let _ = app.emit("pair-changed", status(app)?);
-    Ok(())
+
+    if changed {
+        touch_pair(app, pair);
+        let _ = app.emit("pair-changed", status(app)?);
+    }
+    Ok(report)
 }
 
-/// A paired device asked for the configuration. The secret proves the request
-/// came from the device that was paired here, and only a newer configuration is
-/// handed over, so pulling never replaces something newer with something older.
+/// A paired device asked for the configuration and account list. The secret
+/// proves the request came from the device that was paired here, and only a
+/// newer copy is handed over, so pulling never replaces something newer with
+/// something older.
 async fn answer_pull(app: &AppHandle, mut stream: TcpStream) -> Result<(), String> {
     let request = read_blob(&mut stream, MAX_HANDSHAKE).await?;
     let Ok(request) = serde_json::from_slice::<PullRequest>(&request) else {
@@ -903,41 +1722,67 @@ async fn answer_pull(app: &AppHandle, mut stream: TcpStream) -> Result<(), Strin
     };
     let pairs = load_pairs(app);
     let Some(pair) = pairs.iter().find(|pair| pair.id == request.id).cloned() else {
-        let reply = serde_json::json!({ "updatedAt": 0, "document": "" });
+        let reply = serde_json::json!({
+            "updatedAt": 0,
+            "document": "",
+            "accountsUpdatedAt": 0,
+            "accounts": "",
+        });
         return write_blob(&mut stream, reply.to_string().as_bytes(), MAX_HANDSHAKE).await;
     };
     if pair.secret != request.secret {
-        let reply = serde_json::json!({ "updatedAt": 0, "document": "" });
+        let reply = serde_json::json!({
+            "updatedAt": 0,
+            "document": "",
+            "accountsUpdatedAt": 0,
+            "accounts": "",
+        });
         return write_blob(&mut stream, reply.to_string().as_bytes(), MAX_HANDSHAKE).await;
+    }
+    if let Ok(peer) = stream.peer_addr() {
+        remember_address(app, &pair.id, peer.ip());
+    }
+    if request.accounts_reset {
+        reset_account_removals(app);
     }
 
     let me = identity(app)?;
     let held = load_document(app);
-    // A different Daymap account on the other device is not this account's
-    // configuration, so nothing is handed over.
-    if let Some(held) = held.as_ref() {
-        if !held.account.is_empty()
-            && !request.account.is_empty()
-            && held.account != request.account
-        {
-            let reply = serde_json::json!({ "updatedAt": 0, "document": "" });
-            return write_blob(&mut stream, reply.to_string().as_bytes(), MAX_HANDSHAKE).await;
-        }
-    }
-    let (updated_at, document, account) = match held {
+    let (updated_at, document) = match held {
         Some(held) if !held.document.is_empty() && held.updated_at > request.updated_at => {
-            (held.updated_at, held.document, held.account)
+            (held.updated_at, held.document)
         }
-        Some(held) => (held.updated_at, String::new(), String::new()),
-        None => (0, String::new(), String::new()),
+        Some(held) => (held.updated_at, String::new()),
+        None => (0, String::new()),
+    };
+    let (accounts_updated_at, accounts) = {
+        let (revision, shared) = account_snapshot(app);
+        // Send the list even when it is empty: an empty list plus removal
+        // records still has to reach the other device, and the revision it
+        // carries stops both sides asking for it again.
+        if revision > request.accounts_updated_at {
+            match serde_json::to_string(&shared) {
+                Ok(text) if text.len() <= MAX_ACCOUNTS => (revision, text),
+                _ => (revision, String::new()),
+            }
+        } else {
+            (revision, String::new())
+        }
     };
     let reply = serde_json::json!({
         "updatedAt": updated_at,
         "document": document,
-        "account": account,
+        "accountsUpdatedAt": accounts_updated_at,
+        "accounts": accounts,
+        "account": "shared",
         "name": me.name,
     });
-    write_blob(&mut stream, reply.to_string().as_bytes(), MAX_DOCUMENT + MAX_HANDSHAKE).await?;
+    write_blob(
+        &mut stream,
+        reply.to_string().as_bytes(),
+        MAX_DOCUMENT + MAX_ACCOUNTS + MAX_HANDSHAKE,
+    )
+    .await?;
     touch_pair(app, &pair);
     Ok(())
 }
@@ -948,11 +1793,22 @@ mod tests {
 
     #[test]
     fn reads_an_announcement_whose_device_name_has_spaces() {
-        let parsed = parse_sync_announcement("DAYMAP-SYNC 1 51234 9f2a1c3d 1732900000000 Mac mini\n")
-            .expect("an announcement is readable");
+        let parsed = parse_sync_announcement(
+            "DAYMAP-SYNC 1 51234 9f2a1c3d 1732900000000 1732900000123 Mac mini\n",
+        )
+        .expect("an announcement is readable");
         assert_eq!(parsed.port, 51234);
         assert_eq!(parsed.id, "9f2a1c3d");
         assert_eq!(parsed.updated_at, 1_732_900_000_000);
+        assert_eq!(parsed.accounts_updated_at, 1_732_900_000_123);
+    }
+
+    #[test]
+    fn reads_an_older_announcement_without_an_account_revision() {
+        let parsed = parse_sync_announcement("DAYMAP-SYNC 1 51234 9f2a1c3d 1732900000000 Mac mini\n")
+            .expect("an older announcement is readable");
+        assert_eq!(parsed.updated_at, 1_732_900_000_000);
+        assert_eq!(parsed.accounts_updated_at, 0);
     }
 
     #[test]

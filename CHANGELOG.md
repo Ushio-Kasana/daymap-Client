@@ -6,6 +6,223 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-25
+
+### Added
+
+- **Paired devices share their account list.** Linking two devices now exchanges the saved Daymap and
+  Canvas accounts, and Settings → Paired devices has a **Sync accounts** button for when you want
+  to swap the lists straight away. Signing in on either device offers that account on the other
+  device too. When both devices have the same account, the newest login supplies its name and
+  school or Canvas address. An account that came from the other device shows as **Sign in needed**
+  in Switch profile and Settings → Accounts; choosing **Sign in** opens the normal setup screen
+  with the school code or Canvas address already filled in. **Sync accounts** also clears earlier
+  removals on both devices, so an account removed on one device comes back as **Sign in needed**
+  when the other device still has it. Only the account list moves: sign-in tokens, passwords,
+  guest sessions and Daymap data never leave the device.
+- **Canvas works offline, and small Canvas files can be kept offline too.** Canvas now saves
+  its dashboard, message threads, course file lists and personal file lists on the device, so
+  the portal opens with the last saved data when there is no connection and fills in fresh data
+  once Canvas answers. Canvas assignment, course and personal files up to 2 MB are downloaded
+  in the background and cached, so a Download tap writes the saved copy without asking Canvas
+  again. Settings → Caching has a **Cache files under 2 MB** switch, and Settings → Offline
+  data shows **Storage used** with the total size and number of cached files. Clearing offline
+  data clears the Canvas cache and saved files with Daymap's cache. A guest Canvas session
+  never writes this cache.
+- **Replace a rejected Canvas token without signing out.** When Canvas rejects the saved
+  access token, the error now has an **Update token** button, and the Canvas account box always
+  offers **Update Canvas token**. The token screen is pre-filled with the account's Canvas
+  address and has an **Open your Canvas site to create a token** button plus short steps for
+  Account → Settings → **New Access Token**. The same button and steps appear on the first
+  Canvas sign-in screen, so creating a token is easier on an iPhone too.
+- **Multiple saved accounts and guest sessions.** Both portals can now keep several accounts
+  signed in at once, each with its own keychain entry (a private app file on Android), offline
+  cache and local profile, so switching never mixes data between accounts. Settings has an
+  **Accounts** card showing the saved Daymap and Canvas accounts with Switch, Sign out/Remove and
+  per-account Face ID/Touch ID switches; **Add a Daymap account** and **Add a Canvas account**
+  open the setup form without signing out the accounts already saved. Signing out removes only
+  the chosen account, and an older single-account install is moved into the first saved account
+  on upgrade. The setup screen also offers **Continue as guest** / **Connect as guest**: a guest
+  session works for the whole run but writes nothing — no keychain session, account record,
+  offline cache, local profile or configuration sharing — and ends when the app closes or the
+  guest signs out.
+- **Canvas has the full Settings page.** Canvas now shows the same Caching, Updates, Paired
+  devices, Send/Receive/Export/Import configuration and Unlock cards as Daymap, sharing the
+  device-wide cache switches, update checks and pairing with it. **Preview with sample data**
+  and **Open Canvas in browser** were removed from Canvas Settings and the Canvas account box.
+- **Face ID for Canvas.** Saved Canvas accounts ask for the device biometric when restored or
+  switched, and each saved account on either portal has its own Face ID/Touch ID switch in the
+  Unlock card and the Accounts card.
+- **Pairing carries both portals.** The synced configuration now also includes Canvas's own
+  appearance (and its separate/shared switch), so pairing two devices copies both the Daymap
+  and Canvas profiles; sending, exporting and importing a configuration do the same.
+- **Appearance settings in Canvas, shared with Daymap by default.** Canvas now has its own
+  **Appearance** and **Settings** pages in the sidebar, using the same theme, colour, background,
+  font, interface-size, overview-card, course/class, sender and file-type controls as Daymap.
+  Theme and colours are shared across both portals by default, so changing one changes the other.
+  The **Separate Canvas appearance** switch at the top of Canvas Appearance gives Canvas its own
+  copy, starting from the current shared look; turn it off again to share one appearance across
+  both portals. The shared look is kept on the device, so Canvas keeps Daymap's appearance even
+  when only Canvas is signed in on the phone; Canvas preview uses its own in-memory appearance.
+- **A Canvas account beside Daymap.** The setup screen now starts with a choice: connect a
+  school's Daymap as before, or a university's Canvas LMS. Canvas asks for the address it uses
+  in a browser and an access token from Account → Settings → **New Access Token**, checks the
+  token against Canvas before saving anything, and then lists the account's active courses.
+  Canvas is documented and public, so no reverse engineering is involved: the app asks
+  `/api/v1/users/self` and `/api/v1/courses` with the token in a bearer header, follows the
+  `Link` header for further pages, and reports a rejected token, a blocked one and rate
+  limiting separately.
+
+  The two portals are deliberately kept apart. Canvas has its own keychain entry and a `canvas`
+  folder of its own in the app's data directory, so connecting it, signing out of it or clearing
+  a Daymap cache never touches the other; a Daymap sign-out does not remove it.
+- **Canvas opens in the same interface as Daymap.** Once a Canvas account is connected, the app
+  shows the same sidebar, top bar and pages it uses for Daymap, filled from Canvas: **Overview**
+  with due-soon, overdue, unread and notices counts, the next five tasks, today's calendar and
+  the newest conversations; **Tasks** with Upcoming/Overdue/Completed/All, due dates, points,
+  the assignment brief and a Submitted/Late/Missing/Graded chip, and the released mark when
+  there is one;   **Messages** with the Canvas inbox, full threads and a reply box; **Notices**
+  with course announcements; a week **Timetable** of Canvas calendar events with the
+  assignments due in that week; **Courses** with each course's released score, its assignments
+  and its files; and **Files** for the account's own Canvas files. The pages use Daymap's own
+  list rows, panels and layout, so the two portals look the same. Canvas has no timetable of
+  its own — only a calendar of events and due dates — so the Timetable page is only offered
+  when the account has dated events, which an online-only course often does not. The dashboard
+  arrives in one load: courses with
+  `include[]=total_scores`, assignments with `include[]=submission` so each task already knows
+  how it was handed in, announcements, conversations and calendar events for the next eight
+  weeks.
+- **Handing work in from Canvas.** A task whose assignment accepts a file upload has an
+  **Upload work** button: pick a file, and the app follows Canvas's three-step upload (create
+  the file, post the bytes to the signed upload address, confirm the redirect) and then submits
+  the assignment with the new file id. Assignments that ask for typed text or a link get a box
+  for each instead, and the submission is made the same way. Course files download in the app
+  through the save dialog. Downloads are capped at 200 MB and the token is only attached to
+  the school's own address, never to a pre-signed storage link.
+- **Uploading to Canvas itself.** The **Files** page lists the account's own Canvas files and
+  uploads a chosen file into them with the same three-step handshake, so a document that is not
+  part of an assignment still has somewhere to go from the app.
+- **Canvas is read course by course.** A course the school restricts is skipped and the
+  sidebar says some courses couldn't be read, instead of the whole page failing; assignments
+  are requested for at most fifteen courses per load so a very long enrolment list cannot turn
+  a refresh into dozens of calls.
+- **A phone way to manage the Canvas account.** On a phone the Canvas tab bar now ends with an
+  Account tab that opens Refresh, Preview, Open in browser, Switch to Daymap and Sign out.
+  Daymap's Settings page has a **Switch to Canvas** button too, so the portal switch is no longer
+  hidden with the desktop sidebar footer. Switching to Canvas on an iPhone hides Daymap's native
+  tab bar, so Canvas's own CSS tab bar is the one shown.
+- **A preview of the Canvas portal.** The Canvas setup screen now has a **Preview Canvas with
+  sample data** button beside the token fields. It opens the whole portal — Overview, Tasks
+  with their briefs and hand-in boxes, Messages and full threads, Notices, the calendar
+  timetable, Courses and Files — on invented courses, assignments, conversations and files, so
+  the pages can be looked at and worked on without an account or a token. Preview mode never
+  reads or writes the keychain, never contacts Canvas, and says so in the sidebar and the top
+  bar; a reply, a hand-in or an upload only changes the screen. A connected account can also
+  step in and out of it from the sparkles button in the top bar, without signing out or losing
+  its token; leaving it returns to the account's own data, or to setup when there is none.
+
+### Changed
+
+- **Guest sessions never show the saved account's personal setup.** Continue as guest and
+  Connect as guest now start from default names, colours and appearance instead of the saved
+  account's custom display name, class names, teacher names, colours, theme, background or
+  custom photo. The saved profile, shared appearance, school photo and overdue rules are not
+  read or written in a guest session, and a guest never paints the saved account's details
+  while the session is still loading.
+- **Settings says which platform the app is running on.** The About card now reads **Daymap for
+  iPhone**, **Daymap for Android**, **Daymap for macOS**, **Daymap for Windows** or **Daymap for
+  Linux** instead of always saying "Daymap for Desktop" on a phone.
+- **The app opens in the last mode you used.** Daymap and Canvas both remember which portal
+  was on screen when the app closed, so a phone or computer that was in Canvas opens in Canvas
+  next time instead of always starting in Daymap. If that portal is no longer signed in, the app
+  falls back to the other one.
+- **A profile swap button and sheet.** The top bar on a computer and the avatar at the top of
+  Overview on a phone now open a **Switch profile** sheet. It lists every saved Daymap and
+  Canvas account, marks the open one, switches to another account with one tap, opens the other
+  portal when both are connected, and has **Add account** buttons. You no longer need to go to
+  Settings to change account.
+- **A course filter with completion progress on Canvas Tasks.** The Tasks page now has a
+  course dropdown at the top. Each choice shows the share of that course's assignments that
+  are submitted or graded, with a progress bar and a "3 of 6 handed in" line under it.
+  Choosing a course shows only that course's assignments. An open assignment now has two file
+  areas after its description: **Your work** lists the files you uploaded for that
+  assignment, and **Assignment files** lists files the teacher attached to the task or linked
+  in its brief (including the file links Canvas puts in assignment descriptions), each with a
+  Download button. A linked file whose label has no extension, such as "Guide", takes its
+  real name and extension from Canvas's file record or from the download response, so it is
+  listed and saved correctly.
+- **Canvas's due lists read in order, and a preview no longer asks for a file.** Sample
+  coursework now arrives in due-date order the way a real Canvas account's does, so the
+  preview's Overview, Tasks and Timetable stop reading as a jumbled list. A timetable's *Due
+  this week* lists only work still owed — a handed-in or marked assignment is no longer
+  listed as if it were outstanding — and an announcement's avatar takes its initials from the
+  person who posted it rather than from the course. In preview, **Upload work** answers on the
+  screen instead of opening the file picker over the computer's own files.
+- **Canvas pages line up with Daymap's.** The Canvas task and course pages had their own
+  unpadded detail panes: text ran to the window edge and the buttons stretched the full width.
+  They now use Daymap's detail spacing, badge pills, status banner and label/value panel, so a
+  task looks the same in either portal. The Canvas timetable is Daymap's day strip and lesson
+  rows rather than a seven-column grid, Overview uses the compact task, lesson and message rows
+  Daymap uses, and the Files list shows a readable kind ("PDF", "Word document") and size
+  instead of the raw MIME type.
+
+### Fixed
+
+- **Themes and colours now sync between paired devices in both directions.** Paired Macs and
+iPhones announce directly to each other's known address as well as by broadcast, learn the
+other device's address from any announcement they hear, and no longer reject a configuration
+that still carries an account tag from an earlier build. A configuration the background service
+receives before the screen opens is now read back and applied on start instead of being
+overwritten by an older local profile.
+- **Send configuration and Receive configuration find the other device on iPhone and Mac.**
+The one-off transfer now also announces straight to paired devices, because iOS does not
+deliver UDP broadcasts without the multicast entitlement. A sender keeps looking up the paired
+address while it waits, so a transfer works even when the address was learned a moment later.
+- **Connect as guest says what is missing instead of doing nothing.** The Canvas guest button no
+longer sits disabled when the address or token is empty; tapping it names the missing field and
+focuses it. Sign-in errors scroll into view on a phone, and the other sign-in buttons report
+their missing fields the same way.
+- **Adding an account opens straight away over the current page.** The setup form for adding
+  a Daymap or Canvas account now opens as a full-screen sheet over the app instead of replacing
+  it. It appears at once wherever Settings was scrolled to, starts at the top of the screen, and
+  Back returns to the same Settings page instead of the overview. On an iPhone the native tab
+  bar hides behind the sheet.
+- **Reload starts with the current week and names the slow step.** A reload used to begin with
+  the oldest saved week, so the banner could sit on step 1 for about 20 seconds. It now
+  refreshes the current week first, says which step is running before it starts, and a reload
+  asked for while the quiet cache fill is busy is queued instead of dropped.
+- **The phone's caching banner no longer pushes the page down.** The small "Caching offline
+  data" / refresh pill now floats under the status bar instead of opening a strip in the page
+  column, so the screen no longer jumps down or leaves a wide empty band at the top while the
+  cache fills.
+- **Canvas Overview is tidier on a phone, and Your Files can be searched.** The extra preview,
+  reload and open-in-browser buttons are gone from Canvas's top bar and phone overview, leaving
+  only the avatar. Overview sections now have clear space between them, and the Courses box
+  lists each course as its own tappable card that wraps or trims instead of spilling past the
+  box. The Files page has a search field for file names and kinds, and says that uploading adds
+  a file to the Canvas account's own Files area in Canvas storage.
+- **Signing in on Android no longer closes the app.** The sign-in page opened in a second
+  in-app window, which aborts the app in wry on Android (`no available activity`). On a phone
+  the Daymap sign-in page now loads in the app's own window, and the app returns by itself when
+  sign-in finishes or fails. A failure is shown on the sign-in screen when the app comes back.
+- **Android pairing, config sync and phone file pickers work on current Android.** The generated
+  Android manifest now gets `CHANGE_WIFI_MULTICAST_STATE` so Wi-Fi broadcasts reach the app, and
+  the APK targets API 36 so local-network traffic is allowed under Android 17's new local-network
+  rule (API 37 would require an `ACCESS_LOCAL_NETWORK` runtime prompt the app does not ask for
+  yet). Files picked or saved through the phone dialog now go through `tauri-plugin-fs` instead of
+  `std::fs`: Android `content://` URIs are read and written through the content resolver (with the
+  display name read from it), and iOS `file://` URLs read and written as their file paths. This
+  covers Daymap assignments, message attachments and Canvas hand-ins, uploads and downloads.
+- **The Canvas portal connects in the desktop app again.** The Canvas backend was missing from the working tree, so connecting a Canvas account stopped at `Command canvas_connect not found`. The account, coursework, message, submission and file commands are restored, with the Canvas token kept in its own keychain entry and downloads capped at 200 MB.
+
+### Security
+
+- **Updated `cookie` to close a security advisory.** Tauri brings in the Rust `cookie` crate
+  through `wry`; the locked 0.18.2 version is affected by RUSTSEC-2026-0594 (CVE-2026-140014,
+  GHSA-8wcq-xq25-7fhm), where encrypted private-cookie nonces could repeat after a process fork.
+  The app does not fork or use private cookies, so it was not exposed, but the lockfile now
+  pins `cookie` 0.18.4, which contains the fix.
+
 ## [0.2.3] - 2026-12-01
 
 ### Added
@@ -613,7 +830,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.4
 [0.2.3]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.3
 [0.2.2]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.2
 [0.2.1]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.1

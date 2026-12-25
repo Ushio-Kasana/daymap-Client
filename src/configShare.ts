@@ -1,5 +1,9 @@
 import { invoke } from "./api";
-import { sanitizeLocalProfile } from "./localProfile";
+import {
+  loadCanvasConfig,
+  sanitizeLocalProfile,
+  type CanvasAppearanceConfig,
+} from "./localProfile";
 import type { LocalProfile, OverdueSettings } from "./types";
 
 // A configuration is the local profile plus the overdue rules kept for this
@@ -20,13 +24,27 @@ interface ConfigDocument {
   exportedAt: string;
   profile: LocalProfile;
   settings?: OverdueSettings;
+  /// Canvas's own appearance when it is separate from Daymap's, so pairing
+  /// and files carry both portals' settings together.
+  canvas?: { separate: boolean; profile: LocalProfile };
 }
 
 /// Everything a configuration carries. A version 1 document has no settings,
-/// so `settings` is null and the receiving device keeps its own.
+/// so `settings` is null and the receiving device keeps its own. `canvas` is
+/// null when the document did not include Canvas settings.
 export interface ConfigContents {
   profile: LocalProfile;
   settings: OverdueSettings | null;
+  canvas: CanvasAppearanceConfig | null;
+}
+
+function cleanCanvas(value: unknown): CanvasAppearanceConfig | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  return {
+    separate: record.separate === true,
+    profile: sanitizeLocalProfile(record.profile),
+  };
 }
 
 /// Muted classes and not-overdue tasks come from another device, so unknown
@@ -57,6 +75,7 @@ function cleanSettings(value: unknown): OverdueSettings | null {
 export function buildConfigDocument(
   profile: LocalProfile,
   settings?: OverdueSettings,
+  canvas?: CanvasAppearanceConfig | null,
 ): string {
   const cleaned = settings ? cleanSettings(settings) : null;
   const body: ConfigDocument = {
@@ -65,8 +84,25 @@ export function buildConfigDocument(
     exportedAt: new Date().toISOString(),
     profile: sanitizeLocalProfile(profile),
     ...(cleaned ? { settings: cleaned } : {}),
+    ...(canvas
+      ? {
+          canvas: {
+            separate: canvas.separate === true,
+            profile: sanitizeLocalProfile(canvas.profile),
+          },
+        }
+      : {}),
   };
   return JSON.stringify(body, null, 2);
+}
+
+/// The document for this device right now: the profile on screen, the overdue
+/// rules and the Canvas appearance currently stored here.
+export function buildDeviceConfigDocument(
+  profile: LocalProfile,
+  settings?: OverdueSettings,
+): string {
+  return buildConfigDocument(profile, settings, loadCanvasConfig());
 }
 
 /// What a configuration holds, ignoring the moment it was built. Two devices
@@ -75,10 +111,14 @@ export function buildConfigDocument(
 export function configSignature(
   profile: LocalProfile,
   settings?: OverdueSettings | null,
+  canvas?: CanvasAppearanceConfig | null,
 ): string {
   return JSON.stringify({
     profile: sanitizeLocalProfile(profile),
     settings: settings ? cleanSettings(settings) : null,
+    canvas: canvas
+      ? { separate: canvas.separate === true, profile: sanitizeLocalProfile(canvas.profile) }
+      : null,
   });
 }
 
@@ -109,6 +149,7 @@ export function parseConfig(text: string): ConfigContents {
   return {
     profile: sanitizeLocalProfile(record.profile),
     settings: cleanSettings(record.settings),
+    canvas: cleanCanvas(record.canvas),
   };
 }
 
@@ -122,7 +163,7 @@ export async function exportConfig(
     .slice(0, 19)
     .replace(/[:T]/g, "-");
   return invoke<string>("export_config_file", {
-    contents: buildConfigDocument(profile, settings),
+    contents: buildDeviceConfigDocument(profile, settings),
     fileName: `daymap-config-${stamp}.json`,
   });
 }
@@ -134,7 +175,7 @@ export async function sendConfig(
   settings?: OverdueSettings,
 ): Promise<string> {
   return invoke<string>("share_send_config", {
-    payload: buildConfigDocument(profile, settings),
+    payload: buildDeviceConfigDocument(profile, settings),
   });
 }
 
@@ -151,5 +192,6 @@ export async function cancelShare(): Promise<void> {
 export interface ReceivedConfig {
   profile: LocalProfile;
   settings: OverdueSettings | null;
+  canvas: CanvasAppearanceConfig | null;
   from: string;
 }

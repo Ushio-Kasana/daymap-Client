@@ -53,7 +53,7 @@ fn device_label() -> &'static str {
 /// Announce a configuration and hand it to the first device that connects.
 /// Returns the address it was sent to.
 #[tauri::command]
-pub async fn share_send_config(payload: String) -> Result<String, String> {
+pub async fn share_send_config(app: AppHandle, payload: String) -> Result<String, String> {
     let bytes = payload.into_bytes();
     if bytes.len() > MAX_PAYLOAD {
         return Err("That configuration is too large to send.".to_string());
@@ -82,6 +82,14 @@ pub async fn share_send_config(payload: String) -> Result<String, String> {
             for target in &targets {
                 let _ = socket
                     .send_to(announcement.as_bytes(), (*target, DISCOVERY_PORT))
+                    .await;
+            }
+            // iOS does not deliver broadcasts without the multicast entitlement.
+            // Announce straight to paired devices too, and read the addresses
+            // again each time because background sync may have just learned one.
+            for address in crate::pair::peer_addresses(&app) {
+                let _ = socket
+                    .send_to(announcement.as_bytes(), (address, DISCOVERY_PORT))
                     .await;
             }
             tokio::time::sleep(Duration::from_millis(600)).await;

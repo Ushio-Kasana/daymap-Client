@@ -9,8 +9,14 @@ import type {
   Section,
 } from "../types";
 import { errorText, invoke, isTauri, listen } from "../api";
-import { buildConfigDocument, configSignature, parseConfig } from "../configShare";
 import {
+  buildDeviceConfigDocument,
+  configSignature,
+  parseConfig,
+} from "../configShare";
+import type { AccountsState } from "../accounts";
+import {
+  heldSyncDocument,
   loadSyncRevision,
   saveSyncRevision,
   setSyncDocument,
@@ -19,13 +25,17 @@ import {
 import { schoolLabel, taskIsOverdue, updatedLabel } from "../dates";
 import {
   avatarSource,
+  emptyLocalProfile,
   loadAlertedVersion,
-  loadLocalProfile,
+  loadCanvasConfig,
+  loadSharedAppearance,
   localDisplayName,
   localInitials,
   profileKey,
   saveAlertedVersion,
+  saveCanvasConfig,
   saveLocalProfile,
+  saveSharedAppearance,
 } from "../localProfile";
 import {
   THEME_OPTIONS,
@@ -49,7 +59,6 @@ import { useNarrowScreen } from "../useNarrowScreen";
 import {
   installHint,
   isNewerVersion,
-  useUpdater,
   type UpdaterController,
 } from "../updater";
 import { Tasks } from "./Tasks";
@@ -59,6 +68,7 @@ import { Messages } from "./Messages";
 import { Notices } from "./Notices";
 import { Settings } from "./Settings";
 import { ClassPanel } from "./ClassPanel";
+import { ProfileSwitcher } from "./ProfileSwitcher";
 
 interface AppShellProps {
   user: DaymapUser;
@@ -74,6 +84,27 @@ interface AppShellProps {
   onMarkMessageRead: (messageId: number) => void;
   refreshMinutes: number;
   onRefreshMinutesChange: (minutes: number) => void;
+  /// Set when a Canvas account is connected too, so the sidebar can switch.
+  onSwitchPortal?: () => void;
+  /// True while this Daymap account is a guest session that saves nothing.
+  guest: boolean;
+  updater: UpdaterController;
+  overdueSettings: OverdueSettings;
+  overdueSettingsError: string | null;
+  onOverdueSettingsChange: (settings: OverdueSettings) => void;
+  /// True while the add-account sheet is over the app, so the native iOS tab
+  /// bar hides instead of floating over the sheet.
+  overlayOpen?: boolean;
+  accounts: AccountsState;
+  onSwitchAccount: (portal: "daymap" | "canvas", id: string) => Promise<void>;
+  onRemoveAccount: (portal: "daymap" | "canvas", id: string) => Promise<void>;
+  onAddAccount: (portal: "daymap" | "canvas") => void;
+  onSignInAccount: (portal: "daymap" | "canvas", id: string) => void;
+  onToggleBiometric: (
+    portal: "daymap" | "canvas",
+    id: string,
+    enabled: boolean,
+  ) => Promise<void>;
 }
 
 const NAV: Array<{ id: MainSection; label: string; icon: IconName }> = [
@@ -108,13 +139,22 @@ export function AppShell({
   onMarkMessageRead,
   refreshMinutes,
   onRefreshMinutesChange,
+  onSwitchPortal,
+  guest,
+  updater,
+  overdueSettings,
+  overdueSettingsError,
+  onOverdueSettingsChange,
+  accounts,
+  overlayOpen = false,
+  onSwitchAccount,
+  onRemoveAccount,
+  onAddAccount,
+  onSignInAccount,
+  onToggleBiometric,
 }: AppShellProps) {
-  const [overdueSettings, setOverdueSettings] = useState<OverdueSettings>({
-    mutedClasses: [],
-    notOverdueTaskIds: [],
-  });
-  const [overdueSettingsError, setOverdueSettingsError] = useState<string | null>(null);
   const [classTarget, setClassTarget] = useState<ClassTarget | null>(null);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   // A summary card or a row on Overview names what it opens, so the target
   // travels with the page change instead of the user hunting for it again.
   const [overviewFocus, setOverviewFocus] = useState<OverviewOpen | null>(null);
@@ -128,8 +168,10 @@ export function AppShell({
           : "notices",
     );
   }, [onSection]);
+  // A guest and the sample preview never load a saved profile: names, class
+  // names, teacher names, colours and photos stay at their defaults.
   const [localProfile, setLocalProfile] = useState<LocalProfile>(() =>
-    loadLocalProfile(user, demo),
+    demo || guest ? emptyLocalProfile() : loadSharedAppearance(),
   );
   // The school picture is fetched once per launch (and on Refresh) and kept by
   // the backend, so the avatar never shows initials and then swaps a moment
@@ -140,7 +182,7 @@ export function AppShell({
   >("idle");
   const loadDaymapPhoto = useCallback(
     async (refresh = false) => {
-      if (!isTauri() || demo) return;
+      if (!isTauri() || demo || guest) return;
       setPhotoStatus("loading");
       try {
         const photo = await invoke<string>("load_profile_photo", { refresh });
@@ -151,9 +193,15 @@ export function AppShell({
         setPhotoStatus("missing");
       }
     },
-    [demo],
+    [demo, guest],
   );
   useEffect(() => {
+    if (guest) {
+      // Never show or delete the saved account's picture in a guest session.
+      setDaymapPhoto("");
+      setPhotoStatus("idle");
+      return;
+    }
     if (!localProfile.useDaymapPhoto) {
       setDaymapPhoto("");
       setPhotoStatus("idle");
@@ -163,143 +211,148 @@ export function AppShell({
       return;
     }
     void loadDaymapPhoto();
-  }, [localProfile.useDaymapPhoto, loadDaymapPhoto]);
+  }, [localProfile.useDaymapPhoto, loadDaymapPhoto, guest, demo]);
 
   const openClass = useCallback((target: ClassTarget) => {
     setClassTarget(target);
   }, []);
 
-  useEffect(() => {
-    if (demo) {
-      setOverdueSettings({ mutedClasses: [], notOverdueTaskIds: [] });
-      setOverdueSettingsError(null);
-      return;
-    }
-    let cancelled = false;
-    void invoke<OverdueSettings>("load_overdue_settings")
-      .then((settings) => {
-        if (cancelled) return;
-        setOverdueSettings(settings);
-        setOverdueSettingsError(null);
-      })
-      .catch((cause) => {
-        if (!cancelled) setOverdueSettingsError(errorText(cause));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [demo]);
-
-  const changeOverdueSettings = useCallback(
-    (settings: OverdueSettings) => {
-      setOverdueSettings(settings);
-      setOverdueSettingsError(null);
-      if (demo) return;
-      void invoke("save_overdue_settings", { settings }).catch((cause) => {
-        setOverdueSettingsError(errorText(cause));
-      });
-    },
-    [demo],
-  );
-
   // The local profile follows the signed-in account. The key already loaded is
   // tracked separately from the user object, so a refreshed copy of the same
   // account cannot reload the profile and undo unsaved changes mid-session.
   const loadedAccount = useRef(
-    user ? `${demo ? "demo" : "live"}:${profileKey(user)}` : "",
+    user ? `${guest ? "guest" : demo ? "demo" : "live"}:${profileKey(user)}` : "",
   );
   useEffect(() => {
-    const account = user ? `${demo ? "demo" : "live"}:${profileKey(user)}` : "";
+    const account = user
+      ? `${guest ? "guest" : demo ? "demo" : "live"}:${profileKey(user)}`
+      : "";
     if (account === loadedAccount.current) return;
     loadedAccount.current = account;
-    setLocalProfile(loadLocalProfile(user, demo));
-  }, [user, demo]);
+    setLocalProfile(guest || demo ? emptyLocalProfile() : loadSharedAppearance());
+  }, [user, demo, guest]);
 
   const changeLocalProfile = useCallback(
     (profile: LocalProfile) => {
       setLocalProfile(profile);
+      // A guest session saves nothing on this device.
+      if (guest) return;
       saveLocalProfile(user, demo, profile);
+      if (!demo) saveSharedAppearance(profile);
     },
-    [user, demo],
+    [user, demo, guest],
   );
 
-  // Pairing keeps this configuration in step with a linked device. The revision
-  // is the moment of the last change made here, so the other device can tell
-  // which side is newer: simply opening the app keeps the old revision, which
-  // is why a restart cannot overwrite a change made later on the other device.
-  // A signed-in account almost always has a key; the fallback keeps syncing
-  // possible on an account that Daymap describes without one, since both
-  // devices fall back to the same name.
-  const syncAccount = demo ? "" : (profileKey(user) ?? "local-profile");
-  const syncState = useRef({ account: "", signature: "", revision: 0 });
+  // Pairing is device-wide: the document carries the shared Daymap profile,
+  // the overdue rules and Canvas's own appearance, so one link keeps both
+  // portals in step on the other device. The revision is the moment of the
+  // last change made here, so simply opening the app cannot overwrite a change
+  // made later on the other device.
+  const syncState = useRef({ signature: "", revision: 0 });
+  // False until the document the background service already holds has been
+  // read back. Publishing before that could stamp a fresh revision on this
+  // device's old profile and overwrite the one that just arrived.
+  const [syncReady, setSyncReady] = useState(false);
 
   useEffect(() => {
-    if (!isTauri() || !syncAccount) return;
-    const signature = configSignature(localProfile, overdueSettings);
+    if (!isTauri() || demo || guest || !syncReady) return;
+    const canvas = loadCanvasConfig();
+    const signature = configSignature(localProfile, overdueSettings, canvas);
     const previous = syncState.current;
-    const first = previous.account !== syncAccount;
+    const first = previous.signature === "";
     if (!first && previous.signature === signature) return;
 
-    const stored = first ? loadSyncRevision(syncAccount) : 0;
+    const stored = first ? loadSyncRevision("shared") : 0;
     const revision = first
       ? stored > 0
         ? stored
         : Date.now()
       : Math.max(Date.now(), previous.revision + 1);
-    syncState.current = { account: syncAccount, signature, revision };
-    saveSyncRevision(syncAccount, revision);
+    syncState.current = { signature, revision };
+    saveSyncRevision("shared", revision);
 
     // A teacher's name arrives one keystroke at a time, so the announcement
     // waits for a moment of quiet instead of sending every letter.
     const timer = window.setTimeout(() => {
       void setSyncDocument(
-        syncAccount,
-        buildConfigDocument(localProfile, overdueSettings),
+        "shared",
+        buildDeviceConfigDocument(localProfile, overdueSettings),
         revision,
       ).catch(() => {
         // Not being able to announce right now only delays the change.
       });
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [localProfile, overdueSettings, syncAccount]);
+  }, [localProfile, overdueSettings, demo, guest, syncReady]);
 
   // A configuration arriving from the paired device replaces the local one
   // without asking: that is what pairing means. It is recorded in `syncState`
   // first so the effect above sees it as already sent and does not echo it
   // straight back.
-  useEffect(() => {
-    if (!isTauri() || demo) return;
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void listen<ReceivedDocument>("pair-config-received", (event) => {
-      if (disposed) return;
-      const received = event.payload;
-      if (!syncAccount || received.account !== syncAccount) return;
+  const applySyncedConfiguration = useCallback(
+    (document: string, updatedAt: number) => {
       try {
-        const contents = parseConfig(received.document);
+        const contents = parseConfig(document);
+        const canvas = contents.canvas ?? loadCanvasConfig();
         syncState.current = {
-          account: syncAccount,
           signature: configSignature(
             contents.profile,
             contents.settings ?? overdueSettings,
+            canvas,
           ),
-          revision: received.updatedAt,
+          revision: updatedAt,
         };
-        saveSyncRevision(syncAccount, received.updatedAt);
+        saveSyncRevision("shared", updatedAt);
         changeLocalProfile(contents.profile);
-        if (contents.settings) changeOverdueSettings(contents.settings);
+        if (contents.settings) onOverdueSettingsChange(contents.settings);
+        if (contents.canvas) saveCanvasConfig(contents.canvas);
       } catch {
         // An unreadable configuration is ignored rather than applied empty.
       }
-    }).then((off) => {
-      if (disposed) off();
-      else unlisten = off;
-    });
+    },
+    [overdueSettings, changeLocalProfile, onOverdueSettingsChange],
+  );
+
+  // Register the listener first, then read back what the service already
+  // holds: a paired device can hand over a newer configuration before this
+  // screen mounts, and that event would otherwise be missed.
+  useEffect(() => {
+    if (!isTauri() || demo || guest) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const currentRevision = () =>
+      Math.max(syncState.current.revision, loadSyncRevision("shared"));
+    void (async () => {
+      try {
+        const off = await listen<ReceivedDocument>("pair-config-received", (event) => {
+          if (disposed) return;
+          const received = event.payload;
+          if (received.updatedAt <= currentRevision()) return;
+          applySyncedConfiguration(received.document, received.updatedAt);
+        });
+        if (disposed) {
+          off();
+          return;
+        }
+        unlisten = off;
+      } catch {
+        // Reading the held document below still catches what has arrived.
+      }
+      try {
+        const held = await heldSyncDocument();
+        if (!disposed && held && held.document && held.updatedAt > currentRevision()) {
+          applySyncedConfiguration(held.document, held.updatedAt);
+        }
+      } catch {
+        // Nothing held to read back.
+      }
+      if (!disposed) setSyncReady(true);
+    })();
     return () => {
       disposed = true;
       unlisten?.();
     };
-  }, [syncAccount, demo, overdueSettings, changeLocalProfile, changeOverdueSettings]);
+  }, [demo, guest, applySyncedConfiguration]);
 
   // The gradient the current theme paints, if any. Resolved once so the canvas
   // layer and the surface colours derived from it cannot disagree.
@@ -411,7 +464,6 @@ export function AppShell({
     dashboard?.tasks.filter((task) => taskIsOverdue(task, overdueSettings)).length ?? 0;
   const unread = dashboard?.messages.filter((message) => !message.read).length ?? 0;
   const flush = section === "messages" || section === "notices";
-  const updater = useUpdater();
   // A release is announced once. Update alerts are off by default, so the
   // banner only appears when the user asks for a check; with them on it shows
   // for a version newer than the one last announced on this device and then
@@ -523,7 +575,7 @@ export function AppShell({
   useEffect(() => {
     if (!nativeBar.current) return;
     const root = document.documentElement;
-    if (!narrow) {
+    if (!narrow || overlayOpen) {
       delete root.dataset.nativeTabbar;
       void hideNativeTabBar();
       return;
@@ -557,6 +609,7 @@ export function AppShell({
     });
   }, [
     narrow,
+    overlayOpen,
     visibleNav,
     section,
     overdue,
@@ -657,6 +710,7 @@ export function AppShell({
             <span title={schoolLabel(user)}>{schoolLabel(user)}</span>
           </div>
           {demo && <span className="demo-pill">DEMO</span>}
+          {guest && <span className="demo-pill guest-pill">GUEST</span>}
         </div>
 
         <nav className="nav-list" aria-label="Main navigation">
@@ -755,9 +809,20 @@ export function AppShell({
             </button>
         </div>
 
+        {onSwitchPortal && (
+          <button
+            type="button"
+            className="signout-button portal-switch-button"
+            onClick={onSwitchPortal}
+          >
+            <Icon name="book" size={15} />
+            <span>Switch to Canvas</span>
+          </button>
+        )}
+
         <button type="button" className="signout-button" onClick={onSignOut}>
           <Icon name={demo ? "sparkles" : "logout"} size={15} />
-          <span>{demo ? "Exit preview" : "Sign out"}</span>
+          <span>{demo ? "Exit preview" : guest ? "Sign out of guest" : "Sign out"}</span>
         </button>
       </aside>
 
@@ -767,6 +832,32 @@ export function AppShell({
           <div className="topbar-actions">
             {demo && <span className="sample-pill">SAMPLE DATA</span>}
             {loading && <span className="spinner" title="Refreshing" />}
+            {!demo && !guest && (
+              <button
+                type="button"
+                className="profile-switch-button"
+                onClick={() => setSwitcherOpen(true)}
+                title="Switch profile"
+                aria-label="Switch profile"
+              >
+                <span
+                  className="avatar profile-switch-avatar"
+                  style={
+                    localProfile.avatarColour
+                      ? { background: localProfile.avatarColour }
+                      : undefined
+                  }
+                >
+                  {avatarPhoto ? (
+                    <img className="avatar-photo" src={avatarPhoto} alt="" />
+                  ) : (
+                    localInitials(user, localProfile)
+                  )}
+                </span>
+                <span>Switch profile</span>
+                <Icon name="swap" size={14} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-button"
@@ -877,21 +968,49 @@ export function AppShell({
                 narrow ? (
                   <div className="phone-header-actions">
                     {demo && <span className="sample-pill">SAMPLE DATA</span>}
-                    <div
-                      className="avatar phone-avatar"
-                      style={
-                        localProfile.avatarColour
-                          ? { background: localProfile.avatarColour }
-                          : undefined
-                      }
-                      title={accountName}
-                    >
-                      {avatarPhoto ? (
-                        <img className="avatar-photo" src={avatarPhoto} alt="" />
-                      ) : (
-                        localInitials(user, localProfile)
-                      )}
-                    </div>
+                    {!demo && !guest ? (
+                      <button
+                        type="button"
+                        className="phone-profile-button"
+                        onClick={() => setSwitcherOpen(true)}
+                        title="Switch profile"
+                        aria-label="Switch profile"
+                      >
+                        <span
+                          className="avatar phone-avatar"
+                          style={
+                            localProfile.avatarColour
+                              ? { background: localProfile.avatarColour }
+                              : undefined
+                          }
+                        >
+                          {avatarPhoto ? (
+                            <img className="avatar-photo" src={avatarPhoto} alt="" />
+                          ) : (
+                            localInitials(user, localProfile)
+                          )}
+                        </span>
+                        <span className="phone-profile-swap" aria-hidden="true">
+                          <Icon name="swap" size={10} strokeWidth={2.4} />
+                        </span>
+                      </button>
+                    ) : (
+                      <div
+                        className="avatar phone-avatar"
+                        style={
+                          localProfile.avatarColour
+                            ? { background: localProfile.avatarColour }
+                            : undefined
+                        }
+                        title={accountName}
+                      >
+                        {avatarPhoto ? (
+                          <img className="avatar-photo" src={avatarPhoto} alt="" />
+                        ) : (
+                          localInitials(user, localProfile)
+                        )}
+                      </div>
+                    )}
                   </div>
                 ) : undefined
               }
@@ -902,7 +1021,7 @@ export function AppShell({
               focus={overviewFocus}
               obtaining={loading}
               overdueSettings={overdueSettings}
-              onOverdueSettingsChange={changeOverdueSettings}
+              onOverdueSettingsChange={onOverdueSettingsChange}
               onOpenClass={demo ? undefined : openClass}
               profile={localProfile}
               onProfileChange={changeLocalProfile}
@@ -940,10 +1059,11 @@ export function AppShell({
               onRefreshMinutesChange={onRefreshMinutesChange}
               onOpenDaymap={onOpenDaymap}
               onSignOut={onSignOut}
+              onSwitchPortal={onSwitchPortal}
               updater={updater}
               tasks={dashboard?.tasks ?? []}
               overdueSettings={overdueSettings}
-              onOverdueSettingsChange={changeOverdueSettings}
+              onOverdueSettingsChange={onOverdueSettingsChange}
               overdueSettingsError={overdueSettingsError}
               localProfile={localProfile}
               onLocalProfileChange={changeLocalProfile}
@@ -952,6 +1072,13 @@ export function AppShell({
               daymapPhoto={daymapPhoto}
               photoStatus={photoStatus}
               onRefreshPhoto={() => void loadDaymapPhoto(true)}
+              guest={guest}
+              accounts={accounts}
+              onSwitchAccount={onSwitchAccount}
+              onRemoveAccount={onRemoveAccount}
+              onAddAccount={onAddAccount}
+              onSignInAccount={onSignInAccount}
+              onToggleBiometric={onToggleBiometric}
             />
           )}
         </main>
@@ -965,6 +1092,17 @@ export function AppShell({
           overdueSettings={overdueSettings}
           profile={localProfile}
           onClose={() => setClassTarget(null)}
+        />
+      )}
+      {switcherOpen && (
+        <ProfileSwitcher
+          portal="daymap"
+          accounts={accounts}
+          onClose={() => setSwitcherOpen(false)}
+          onSwitchAccount={onSwitchAccount}
+          onSwitchPortal={onSwitchPortal}
+          onAddAccount={onAddAccount}
+          onSignInAccount={onSignInAccount}
         />
       )}
     </div>

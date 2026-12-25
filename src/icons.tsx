@@ -35,7 +35,8 @@ export type IconName =
   | "people"
   | "check"
   | "plus"
-  | "user";
+  | "user"
+  | "swap";
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, "name"> {
   name: IconName;
@@ -277,6 +278,15 @@ function paths(name: IconName) {
         <>
           <circle cx="12" cy="8" r="4" />
           <path d="M4 21a8 8 0 0 1 16 0" />
+        </>
+      );
+    case "swap":
+      return (
+        <>
+          <path d="m16 3 4 4-4 4" />
+          <path d="M20 7H4" />
+          <path d="m8 21-4-4 4-4" />
+          <path d="M4 17h16" />
         </>
       );
     default:

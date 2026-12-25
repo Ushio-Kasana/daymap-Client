@@ -10,6 +10,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::{Datelike, NaiveDate, Utc};
 use rand::{rngs::OsRng, RngCore};
 use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -17,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(desktop)]
 use tauri::webview::WebviewWindowBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl};
 use url::Url;
@@ -44,6 +46,20 @@ pub struct AppState {
 pub(crate) struct AuthState {
     pending: Option<PendingAuth>,
     session: Option<StoredSession>,
+    /// A guest session is kept in memory only: no keychain entry, no account
+    /// record, no offline cache and no configuration sharing.
+    pub(crate) guest: bool,
+    /// Mobile only: where the main webview was before it showed the Daymap
+    /// sign-in page, so the app can be put back on screen afterwards.
+    #[cfg(mobile)]
+    return_url: Option<Url>,
+    /// Mobile only: bumped for each sign-in attempt so an old watcher stops.
+    #[cfg(mobile)]
+    watch_id: u64,
+    /// The last sign-in error, kept until the app screen asks for it. Mobile
+    /// sign-in reloads the app when it returns, so an event sent while the
+    /// Daymap page is showing would be lost.
+    last_auth_error: Option<String>,
 }
 
 impl AppState {
@@ -58,6 +74,12 @@ impl AppState {
             auth: Mutex::new(AuthState {
                 pending: None,
                 session: None,
+                guest: false,
+                #[cfg(mobile)]
+                return_url: None,
+                #[cfg(mobile)]
+                watch_id: 0,
+                last_auth_error: None,
             }),
             mailbox_sync_running: AtomicBool::new(false),
             started_at: Utc::now(),
@@ -67,6 +89,7 @@ impl AppState {
 
 #[derive(Clone)]
 struct PendingAuth {
+    guest: bool,
     school_code: String,
     redirect_uri: String,
     api_base: String,
@@ -95,6 +118,7 @@ struct Callback {
 #[tauri::command]
 pub async fn begin_sign_in(
     school: String,
+    guest: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let code = normalize_school(&school)?;
@@ -147,6 +171,7 @@ pub async fn begin_sign_in(
         .lock()
         .map_err(|_| "The sign-in state is unavailable.".to_string())?;
     guard.pending = Some(PendingAuth {
+        guest: guest.unwrap_or(false),
         school_code: code,
         redirect_uri,
         api_base,
@@ -156,6 +181,7 @@ pub async fn begin_sign_in(
         state: state_value,
         auth_url: auth_url.to_string(),
     });
+    guard.last_auth_error = None;
     Ok(())
 }
 
@@ -177,69 +203,136 @@ pub async fn open_auth_window(app: AppHandle, state: State<'_, AppState>) -> Res
     };
 
     let parsed = Url::parse(&auth_url).map_err(|_| "The Daymap sign-in address was invalid.".to_string())?;
-    if let Some(existing) = app.get_webview_window(AUTH_WINDOW_LABEL) {
-        let _ = existing.close();
+
+    // A phone has one activity and one main window. A second WebviewWindow
+    // there aborts the app inside wry (`no available activity`), so on mobile
+    // the Daymap sign-in page opens in the main window itself and the app is
+    // put back as soon as the code arrives or sign-in fails.
+    #[cfg(mobile)]
+    {
+        return open_auth_in_main_window(app, parsed);
     }
 
-    let navigation_app = app.clone();
-    #[allow(unused_mut)]
-    let mut builder =
-        WebviewWindowBuilder::new(&app, AUTH_WINDOW_LABEL, WebviewUrl::External(parsed))
-            .title("Sign in to Daymap");
-    // Window size and centring have no meaning on a phone, where the auth
-    // page is simply a full-screen webview.
     #[cfg(desktop)]
     {
-        builder = builder
+        if let Some(existing) = app.get_webview_window(AUTH_WINDOW_LABEL) {
+            let _ = existing.close();
+        }
+
+        let navigation_app = app.clone();
+        let window = WebviewWindowBuilder::new(&app, AUTH_WINDOW_LABEL, WebviewUrl::External(parsed))
+            .title("Sign in to Daymap")
             .inner_size(820.0, 860.0)
             .min_inner_size(540.0, 620.0)
-            .center();
+            .center()
+            .on_navigation(move |url| {
+                if let Some(callback) = parse_callback(url) {
+                    handle_callback(navigation_app.clone(), callback);
+                    false
+                } else {
+                    true
+                }
+            })
+            .build()
+            .map_err(|error| format!("Couldn't open the Daymap sign-in window: {error}"))?;
+
+        let _ = window;
+        Ok(())
     }
-    // `on_navigation` is a desktop-only callback: Tauri does not implement it on
-    // Android or iOS. A phone gets `on_page_load` instead, which wry calls from
-    // Android's `onPageStarted` and iOS's `didStartProvisionalNavigation`. That
-    // hands over the address as the navigation begins, before the redirect page
-    // has run its own scripts or painted its "Loading…" screen, so the code is
-    // read from the URL itself and the window is closed straight away.
-    //
-    // A document-start script used to stop the redirect page loading instead,
-    // but on Android initialisation scripts for remote URLs are only attached at
-    // `onPageStarted` (they are not guaranteed to run before the page's own
-    // scripts), and a page stopped that early can leave the address the app polls
-    // still pointing at the previous page.
-    #[cfg(mobile)]
-    {
-        let page_app = app.clone();
-        builder = builder.on_page_load(move |_window, payload| {
-            log_auth_page(payload.url());
-            let Some(callback) = parse_callback(payload.url()) else {
-                return;
-            };
-            // This runs on the webview's UI thread. Finishing sign-in closes the
-            // window and exchanges the code, so it moves to the async runtime
-            // rather than blocking the page load.
-            let page_app = page_app.clone();
-            tauri::async_runtime::spawn(async move { handle_callback(page_app, callback) });
-        });
+}
+
+/// Mobile: show the Daymap sign-in page in the main webview, the only one
+/// wry can create on a phone, and remember where to return to afterwards.
+#[cfg(mobile)]
+fn open_auth_in_main_window(app: AppHandle, auth_url: Url) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "Couldn't find the Daymap window.".to_string())?;
+    let app_url = window
+        .url()
+        .ok()
+        .filter(is_app_url)
+        .unwrap_or_else(default_app_url);
+
+    let watch_id = {
+        let state = app.state::<AppState>();
+        let mut guard = state
+            .auth
+            .lock()
+            .map_err(|_| "The sign-in state is unavailable.".to_string())?;
+        guard.watch_id = guard.watch_id.wrapping_add(1);
+        guard.return_url = Some(app_url);
+        guard.watch_id
+    };
+
+    if let Err(error) = window.navigate(auth_url) {
+        let state = app.state::<AppState>();
+        if let Ok(mut guard) = state.auth.lock() {
+            guard.watch_id = guard.watch_id.wrapping_add(1);
+            guard.return_url = None;
+            guard.pending = None;
+        }
+        return Err(format!("Couldn't open the Daymap sign-in page: {error}"));
     }
 
-    let window = builder
-        .on_navigation(move |url| {
-            if let Some(callback) = parse_callback(url) {
-                handle_callback(navigation_app.clone(), callback);
-                false
-            } else {
-                true
-            }
-        })
-        .build()
-        .map_err(|error| format!("Couldn't open the Daymap sign-in window: {error}"))?;
-
-    #[cfg(mobile)]
-    watch_auth_window(app, window);
-    #[cfg(desktop)]
-    let _ = window;
+    watch_main_window_for_callback(app, window, watch_id);
     Ok(())
+}
+
+#[cfg(mobile)]
+fn is_app_url(url: &Url) -> bool {
+    match url.scheme() {
+        "tauri" => true,
+        "http" | "https" => url
+            .host_str()
+            .is_some_and(|host| host == "tauri.localhost" || host == "localhost"),
+        _ => false,
+    }
+}
+
+#[cfg(mobile)]
+fn default_app_url() -> Url {
+    #[cfg(target_os = "android")]
+    const APP_URL: &str = "http://tauri.localhost/";
+    #[cfg(not(target_os = "android"))]
+    const APP_URL: &str = "tauri://localhost/";
+    Url::parse(APP_URL).expect("the app URL is valid")
+}
+
+/// Mobile: put the app back on screen and record why sign-in stopped, if it
+/// failed. The reloaded app asks for that error with `take_auth_error`.
+#[cfg(mobile)]
+fn return_to_app(app: &AppHandle, error: Option<String>) {
+    let url = {
+        let state = app.state::<AppState>();
+        let Ok(mut guard) = state.auth.lock() else {
+            return;
+        };
+        guard.pending = None;
+        guard.watch_id = guard.watch_id.wrapping_add(1);
+        guard.last_auth_error = error;
+        guard.return_url.take()
+    };
+    if let Some(url) = url {
+        eprintln!("Daymap sign-in finished; returning to the app");
+        if let Some(window) = app.get_webview_window("main") {
+            if let Err(error) = window.navigate(url) {
+                eprintln!("Daymap could not return to the app: {error}");
+            }
+        }
+    }
+}
+
+#[cfg(not(mobile))]
+fn return_to_app(_app: &AppHandle, _error: Option<String>) {}
+
+#[tauri::command]
+pub fn take_auth_error(state: State<'_, AppState>) -> Option<String> {
+    state
+        .auth
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.last_auth_error.take())
 }
 
 #[tauri::command]
@@ -255,7 +348,18 @@ pub async fn restore_session(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<DaymapUser>, String> {
-    if touch_id_setting_enabled(&app)
+    let accounts = accounts_file(&app);
+    let Some(account) = accounts
+        .accounts
+        .iter()
+        .find(|entry| entry.id == accounts.active)
+        .cloned()
+    else {
+        clear_session_marker(&app);
+        cache::set_disabled(false);
+        return Ok(None);
+    };
+    if account.biometric
         && session_marker_path(&app).is_some_and(|path| path.exists())
     {
         let unlock = tokio::task::spawn_blocking(crate::touch_id::unlock_if_available)
@@ -274,7 +378,7 @@ pub async fn restore_session(
         }
     }
 
-    let Some(mut session) = load_session() else {
+    let Some(mut session) = load_session_for(&account.id) else {
         clear_session_marker(&app);
         return Ok(None);
     };
@@ -297,7 +401,9 @@ pub async fn restore_session(
             .lock()
             .map_err(|_| "The session state is unavailable.".to_string())?;
         guard.session = Some(session.clone());
+        guard.guest = false;
     }
+    cache::set_disabled(false);
     let _ = app.emit("session-restored", &session.user);
     Ok(Some(session.user))
 }
@@ -796,16 +902,14 @@ pub async fn send_reply(
 
 #[tauri::command]
 pub async fn upload_message_attachment(
+    app: AppHandle,
     path: String,
     mime: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<i64, String> {
-    let file_name = std::path::Path::new(&path)
-        .file_name()
-        .map(|value| value.to_string_lossy().to_string())
-        .filter(|value| !value.is_empty())
+    let file_name = crate::paths::file_name(&path)
         .ok_or_else(|| "That file has no name.".to_string())?;
-    let data = std::fs::read(&path)
+    let data = crate::paths::read_bytes(&app, &path)
         .map_err(|error| format!("Couldn't read the selected file: {error}"))?;
     if data.is_empty() {
         return Err("The selected file is empty.".to_string());
@@ -846,19 +950,47 @@ pub async fn upload_message_attachment(
     .await
 }
 
+/// Sign out of the account on screen. Other saved Daymap accounts stay signed
+/// in; when one remains it becomes active and is returned so the interface can
+/// show it straight away. A guest session is dropped without touching any
+/// saved account.
 #[tauri::command]
-pub fn sign_out(app: AppHandle, state: State<'_, AppState>) {
-    // Keep the account-scoped offline cache out of the live session, but leave
-    // it on disk so a later offline launch can still show saved school data.
-    if let Ok(mut guard) = state.auth.lock() {
+pub fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Option<DaymapUser> {
+    let was_guest = {
+        let mut guard = state.auth.lock().ok()?;
+        let guest = guard.guest;
         guard.session = None;
         guard.pending = None;
-    }
-    delete_session();
-    clear_session_marker(&app);
-    // The school picture belongs to the account that just left.
+        guard.guest = false;
+        guest
+    };
+    cache::set_disabled(false);
     crate::photo::forget(&app);
     close_auth_window(&app);
+    if was_guest {
+        return None;
+    }
+    let mut accounts = accounts_file(&app);
+    let removed = accounts.active.clone();
+    let existed = accounts.accounts.iter().any(|entry| entry.id == removed);
+    if !removed.is_empty() {
+        delete_session_for(&removed);
+        accounts.accounts.retain(|entry| entry.id != removed);
+    }
+    fix_active_account(&mut accounts);
+    let _ = save_accounts_file(&app, &accounts);
+    if existed {
+        crate::pair::note_account_removed(&app, "daymap", &removed);
+    }
+    if accounts.active.is_empty() {
+        clear_session_marker(&app);
+        return None;
+    }
+    let session = load_session_for(&accounts.active)?;
+    if let Ok(mut guard) = state.auth.lock() {
+        guard.session = Some(session.clone());
+    }
+    Some(session.user)
 }
 
 /// Open a web link in the system browser. The opener plugin is used instead of
@@ -888,38 +1020,61 @@ fn log_auth_page(url: &Url) {
     eprintln!("Daymap sign-in page: {safe}");
 }
 
-/// Mobile only: a second look at the sign-in webview's address, for a redirect
-/// that only changes the fragment and so raises no page-load event. The
-/// page-load handler in `open_auth_window` is what normally finishes sign-in;
-/// this poll is the safety net behind it.
+/// Mobile only: watch the main webview while it shows the Daymap sign-in
+/// pages. A callback URL finishes sign-in; pressing Back to the app cancels
+/// it. Only the page address without its query or fragment is ever logged.
 #[cfg(mobile)]
-fn watch_auth_window(app: AppHandle, window: tauri::WebviewWindow) {
+fn watch_main_window_for_callback(app: AppHandle, window: tauri::WebviewWindow, watch_id: u64) {
     tauri::async_runtime::spawn(async move {
         let give_up = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
+        let mut saw_auth_page = false;
+        let mut last_logged: Option<String> = None;
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(120)).await;
 
-            // A cancel empties `pending`; stop watching rather than keep
-            // reading a window the app no longer wants.
-            let still_wanted = app
-                .state::<AppState>()
-                .auth
-                .lock()
-                .map(|guard| guard.pending.is_some())
-                .unwrap_or(false);
+            let still_wanted = {
+                let state = app.state::<AppState>();
+                let Ok(guard) = state.auth.lock() else {
+                    return;
+                };
+                guard.watch_id == watch_id && guard.pending.is_some()
+            };
             if !still_wanted || tokio::time::Instant::now() > give_up {
                 return;
             }
-            // Closed by the user: nothing will arrive now.
-            if app.get_webview_window(AUTH_WINDOW_LABEL).is_none() {
-                return;
-            }
 
-            if let Ok(url) = window.url() {
-                if let Some(callback) = parse_callback(&url) {
-                    handle_callback(app.clone(), callback);
+            let Ok(url) = window.url() else {
+                continue;
+            };
+            if is_app_url(&url) {
+                // The user pressed Back to the app before finishing sign-in.
+                if saw_auth_page {
+                    let state = app.state::<AppState>();
+                    if let Ok(mut guard) = state.auth.lock() {
+                        if guard.watch_id == watch_id {
+                            guard.pending = None;
+                            guard.return_url = None;
+                        }
+                    }
                     return;
                 }
+                // The navigation to the sign-in page has not started yet.
+                continue;
+            }
+            saw_auth_page = true;
+
+            let mut safe = url.clone();
+            safe.set_query(None);
+            safe.set_fragment(None);
+            let safe_text = safe.to_string();
+            if last_logged.as_deref() != Some(safe_text.as_str()) {
+                eprintln!("Daymap sign-in page: {safe_text}");
+                last_logged = Some(safe_text);
+            }
+
+            if let Some(callback) = parse_callback(&url) {
+                handle_callback(app.clone(), callback);
+                return;
             }
         }
     });
@@ -972,6 +1127,7 @@ fn handle_callback(app: AppHandle, callback: Callback) {
             });
         }
         Err(message) => {
+            return_to_app(&app, Some(message.clone()));
             let _ = app.emit(AUTH_ERROR_EVENT, message);
         }
     }
@@ -994,11 +1150,19 @@ async fn finish_sign_in(app: AppHandle, pending: PendingAuth, code: String) {
             user: user.clone(),
         };
 
-        match save_session(&session) {
-            Ok(()) => mark_session_saved(&app),
-            Err(error) => {
-                eprintln!("Daymap session was not persisted to the OS keychain: {error}")
+        if pending.guest {
+            // Nothing is written for a guest: no account entry, no keychain
+            // session and no offline cache.
+            cache::set_disabled(true);
+        } else {
+            cache::set_disabled(false);
+            match save_session(&session) {
+                Ok(()) => mark_session_saved(&app),
+                Err(error) => {
+                    eprintln!("Daymap session was not persisted: {error}")
+                }
             }
+            register_account(&app, &session.user, true);
         }
         {
             let state = app.state::<AppState>();
@@ -1007,6 +1171,7 @@ async fn finish_sign_in(app: AppHandle, pending: PendingAuth, code: String) {
                 .lock()
                 .map_err(|_| "The session state is unavailable.".to_string())?;
             guard.session = Some(session);
+            guard.guest = pending.guest;
         }
         Ok::<DaymapUser, String>(user)
     }
@@ -1014,9 +1179,11 @@ async fn finish_sign_in(app: AppHandle, pending: PendingAuth, code: String) {
 
     match result {
         Ok(user) => {
+            return_to_app(&app, None);
             let _ = app.emit(AUTH_SUCCESS_EVENT, user);
         }
         Err(message) => {
+            return_to_app(&app, Some(message.clone()));
             let _ = app.emit(AUTH_ERROR_EVENT, message);
         }
     }
@@ -1227,8 +1394,15 @@ async fn refresh_and_store(state: &AppState, session: &mut StoredSession) -> Res
     session.id_token = tokens.id_token.or_else(|| session.id_token.clone());
     session.expires_at = Utc::now().timestamp() + tokens.expires_in.max(60);
 
-    if let Err(error) = save_session(session) {
-        eprintln!("Daymap session was not persisted to the OS keychain: {error}");
+    let guest = state
+        .auth
+        .lock()
+        .map(|guard| guard.guest)
+        .unwrap_or(false);
+    if !guest {
+        if let Err(error) = save_session(session) {
+            eprintln!("Daymap session was not persisted: {error}");
+        }
     }
     if let Ok(mut guard) = state.auth.lock() {
         guard.session = Some(session.clone());
@@ -1418,7 +1592,13 @@ fn touch_id_setting_enabled(app: &AppHandle) -> bool {
 
 #[tauri::command]
 pub fn touch_id_enabled(app: AppHandle) -> bool {
-    touch_id_setting_enabled(&app)
+    let accounts = accounts_file(&app);
+    accounts
+        .accounts
+        .iter()
+        .find(|entry| entry.id == accounts.active)
+        .map(|entry| entry.biometric)
+        .unwrap_or_else(|| touch_id_setting_enabled(&app))
 }
 
 /// Which biometric this device has, so the unlock switch can say "Face ID" on
@@ -1439,27 +1619,37 @@ pub fn set_touch_id_enabled(app: AppHandle, enabled: bool) -> Result<(), String>
             .map_err(|error| format!("Couldn't save the Touch ID setting: {error}"))?;
     }
     fs::write(path, if enabled { b"1" } else { b"0" })
-        .map_err(|error| format!("Couldn't save the Touch ID setting: {error}"))
+        .map_err(|error| format!("Couldn't save the Touch ID setting: {error}"))?;
+    let mut accounts = accounts_file(&app);
+    if let Some(account) = accounts
+        .accounts
+        .iter_mut()
+        .find(|entry| entry.id == accounts.active)
+    {
+        account.biometric = enabled;
+        save_accounts_file(&app, &accounts)?;
+    }
+    Ok(())
 }
 
 #[cfg(not(target_os = "android"))]
-fn keyring_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_ACCOUNT)
+fn keyring_entry_for(account: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, account)
         .map_err(|error| format!("Couldn't access the OS keychain: {error}"))
 }
 
 #[cfg(not(target_os = "android"))]
-fn save_session(session: &StoredSession) -> Result<(), String> {
+fn save_session_for(id: &str, session: &StoredSession) -> Result<(), String> {
     let data = serde_json::to_string(session)
         .map_err(|_| "Couldn't encode the Daymap session.".to_string())?;
-    keyring_entry()?
+    keyring_entry_for(&format!("{KEYRING_ACCOUNT}:{id}"))?
         .set_password(&data)
         .map_err(|error| format!("Couldn't save the Daymap session: {error}"))
 }
 
 #[cfg(not(target_os = "android"))]
-fn load_session() -> Option<StoredSession> {
-    let entry = match keyring_entry() {
+fn load_session_for(id: &str) -> Option<StoredSession> {
+    let entry = match keyring_entry_for(&format!("{KEYRING_ACCOUNT}:{id}")) {
         Ok(entry) => entry,
         Err(error) => {
             eprintln!("{error}");
@@ -1478,8 +1668,22 @@ fn load_session() -> Option<StoredSession> {
 }
 
 #[cfg(not(target_os = "android"))]
-fn delete_session() {
-    if let Ok(entry) = keyring_entry() {
+fn delete_session_for(id: &str) {
+    if let Ok(entry) = keyring_entry_for(&format!("{KEYRING_ACCOUNT}:{id}")) {
+        let _ = entry.delete_credential();
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn load_legacy_session() -> Option<StoredSession> {
+    let entry = keyring_entry_for(KEYRING_ACCOUNT).ok()?;
+    let data = entry.get_password().ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+#[cfg(not(target_os = "android"))]
+fn delete_legacy_session() {
+    if let Ok(entry) = keyring_entry_for(KEYRING_ACCOUNT) {
         let _ = entry.delete_credential();
     }
 }
@@ -1504,6 +1708,7 @@ pub fn init_session_storage(app: &AppHandle) {
     let _ = SESSION_PATH.set(directory.join("session.json"));
 }
 
+
 #[cfg(target_os = "android")]
 fn session_file() -> Result<&'static PathBuf, String> {
     SESSION_PATH
@@ -1512,7 +1717,17 @@ fn session_file() -> Result<&'static PathBuf, String> {
 }
 
 #[cfg(target_os = "android")]
-fn save_session(session: &StoredSession) -> Result<(), String> {
+fn android_session_path(id: &str) -> Result<PathBuf, String> {
+    let digest = Sha256::digest(id.as_bytes());
+    let name: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+    Ok(session_file()?
+        .parent()
+        .ok_or_else(|| "Couldn't find Daymap's data folder.".to_string())?
+        .join(format!("session-{name}.json")))
+}
+
+#[cfg(target_os = "android")]
+fn save_session_for(id: &str, session: &StoredSession) -> Result<(), String> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 
@@ -1523,15 +1738,15 @@ fn save_session(session: &StoredSession) -> Result<(), String> {
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(session_file()?)
+        .open(android_session_path(id)?)
         .map_err(|error| format!("Couldn't save the Daymap session: {error}"))?;
     file.write_all(data.as_bytes())
         .map_err(|error| format!("Couldn't save the Daymap session: {error}"))
 }
 
 #[cfg(target_os = "android")]
-fn load_session() -> Option<StoredSession> {
-    let path = match session_file() {
+fn load_session_for(id: &str) -> Option<StoredSession> {
+    let path = match android_session_path(id) {
         Ok(path) => path,
         Err(error) => {
             eprintln!("{error}");
@@ -1550,7 +1765,353 @@ fn load_session() -> Option<StoredSession> {
 }
 
 #[cfg(target_os = "android")]
-fn delete_session() {
+fn delete_session_for(id: &str) {
+    if let Ok(path) = android_session_path(id) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn save_session(session: &StoredSession) -> Result<(), String> {
+    save_session_for(&account_id(&session.user), session)
+}
+
+fn biometric_on() -> bool {
+    true
+}
+
+/// One saved Daymap account, as the interface lists it. The session itself
+/// stays in the keychain (or the Android app folder) under its own entry.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedDaymapAccount {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    #[serde(default = "biometric_on")]
+    pub biometric: bool,
+    /// True when the account came from a paired device and this device has
+    /// not signed in to it yet. No session is stored here in that case.
+    #[serde(default)]
+    pub needs_sign_in: bool,
+    /// Milliseconds of the last sign-in for this account on any paired device,
+    /// so the newest login's name and school details win when lists merge.
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaymapAccounts {
+    pub active: String,
+    pub accounts: Vec<SavedDaymapAccount>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DaymapAccountsFile {
+    #[serde(default)]
+    pub(crate) active: String,
+    #[serde(default)]
+    pub(crate) accounts: Vec<SavedDaymapAccount>,
+}
+
+pub(crate) fn account_id(user: &DaymapUser) -> String {
+    let school = user
+        .school_code
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    let person = user
+        .daymap_id
+        .or(user.contact_id)
+        .map(|value| value.to_string())
+        .or_else(|| user.username.clone())
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if school.is_empty() && person.is_empty() {
+        "default".to_string()
+    } else {
+        format!("{school}:{person}")
+    }
+}
+
+fn account_name(user: &DaymapUser) -> String {
+    let first = user.firstname.as_deref().unwrap_or("").trim();
+    let last = user.surname.as_deref().unwrap_or("").trim();
+    let full = format!("{first} {last}").trim().to_string();
+    if !full.is_empty() {
+        return full;
+    }
+    if let Some(name) = user.username.as_deref().filter(|value| !value.trim().is_empty()) {
+        return name.trim().to_string();
+    }
+    "Daymap account".to_string()
+}
+
+fn account_detail(user: &DaymapUser) -> String {
+    if let Some(name) = user
+        .school_name
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        return name.trim().to_string();
+    }
+    user.school_code
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .to_uppercase()
+}
+
+fn accounts_path(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_data_dir()
+        .ok()
+        .map(|directory| directory.join("daymap-accounts.json"))
+}
+
+fn now_ms() -> u64 {
+    Utc::now().timestamp_millis().max(0) as u64
+}
+
+/// The active account has to be one this device can open. A shared account
+/// that still needs a sign-in is never made active just because it is first.
+fn fix_active_account(accounts: &mut DaymapAccountsFile) -> bool {
+    let valid = accounts
+        .accounts
+        .iter()
+        .any(|entry| entry.id == accounts.active && !entry.needs_sign_in);
+    if valid {
+        return false;
+    }
+    let next = accounts
+        .accounts
+        .iter()
+        .find(|entry| !entry.needs_sign_in)
+        .map(|entry| entry.id.clone())
+        .unwrap_or_default();
+    if accounts.active == next {
+        return false;
+    }
+    accounts.active = next;
+    true
+}
+
+fn load_accounts_file(app: &AppHandle) -> DaymapAccountsFile {
+    accounts_path(app)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|data| serde_json::from_str(&data).ok())
+        .unwrap_or_default()
+}
+
+pub(crate) fn save_accounts_file(app: &AppHandle, accounts: &DaymapAccountsFile) -> Result<(), String> {
+    let path = accounts_path(app)
+        .ok_or_else(|| "Couldn't find Daymap's settings folder.".to_string())?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("Couldn't save the saved accounts: {error}"))?;
+    }
+    let data = serde_json::to_vec_pretty(accounts)
+        .map_err(|_| "Couldn't encode the saved accounts.".to_string())?;
+    fs::write(path, data).map_err(|error| format!("Couldn't save the saved accounts: {error}"))
+}
+
+/// The saved account list, moving a session from a single-account build into
+/// the first saved account the first time it is read.
+pub(crate) fn accounts_file(app: &AppHandle) -> DaymapAccountsFile {
+    let mut file = load_accounts_file(app);
+    if file.accounts.is_empty() {
+        if let Some(session) = load_legacy_session() {
+            let id = account_id(&session.user);
+            let biometric = touch_id_setting_enabled(app);
+            let _ = save_session_for(&id, &session);
+            file.accounts.push(SavedDaymapAccount {
+                id: id.clone(),
+                name: account_name(&session.user),
+                detail: account_detail(&session.user),
+                biometric,
+                needs_sign_in: false,
+                updated_at: now_ms(),
+            });
+            if file.active.is_empty() {
+                file.active = id;
+            }
+            let _ = save_accounts_file(app, &file);
+            delete_legacy_session();
+        }
+    }
+    if fix_active_account(&mut file) {
+        let _ = save_accounts_file(app, &file);
+    }
+    file
+}
+
+/// Add or refresh an account after a successful sign-in and make it active.
+fn register_account(app: &AppHandle, user: &DaymapUser, _biometric: bool) {
+    let mut accounts = accounts_file(app);
+    let id = account_id(user);
+    match accounts.accounts.iter().position(|entry| entry.id == id) {
+        Some(index) => {
+            accounts.accounts[index].name = account_name(user);
+            accounts.accounts[index].detail = account_detail(user);
+            accounts.accounts[index].needs_sign_in = false;
+            accounts.accounts[index].updated_at = now_ms();
+        }
+        None => accounts.accounts.push(SavedDaymapAccount {
+            id: id.clone(),
+            name: account_name(user),
+            detail: account_detail(user),
+            biometric: true,
+            needs_sign_in: false,
+            updated_at: now_ms(),
+        }),
+    }
+    accounts.active = id.clone();
+    let _ = save_accounts_file(app, &accounts);
+    crate::pair::clear_account_removed(app, "daymap", &id);
+    crate::pair::accounts_changed(app);
+}
+
+async fn prompt_unlock() -> Option<String> {
+    let unlock = tokio::task::spawn_blocking(crate::touch_id::unlock_if_available)
+        .await
+        .unwrap_or(crate::touch_id::Unlock::Locked);
+    if unlock == crate::touch_id::Unlock::Locked {
+        Some(
+            if crate::touch_id::biometry_kind() == "face" {
+                "Face ID didn't unlock your saved account."
+            } else {
+                "Touch ID didn't unlock your saved account."
+            }
+            .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+pub fn daymap_accounts(app: AppHandle) -> DaymapAccounts {
+    let accounts = accounts_file(&app);
+    DaymapAccounts {
+        active: accounts.active,
+        accounts: accounts.accounts,
+    }
+}
+
+#[tauri::command]
+pub fn daymap_guest(state: State<'_, AppState>) -> bool {
+    state.auth.lock().map(|guard| guard.guest).unwrap_or(false)
+}
+
+#[tauri::command]
+pub async fn daymap_switch_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<DaymapUser, String> {
+    let mut accounts = accounts_file(&app);
+    let account = accounts
+        .accounts
+        .iter()
+        .find(|entry| entry.id == id)
+        .cloned()
+        .ok_or_else(|| "That Daymap account is no longer saved.".to_string())?;
+    if account.needs_sign_in {
+        return Err("That account needs to sign in again.".to_string());
+    }
+    if account.biometric {
+        if let Some(message) = prompt_unlock().await {
+            return Err(message);
+        }
+    }
+    let mut session = load_session_for(&id)
+        .ok_or_else(|| "That account needs to sign in again.".to_string())?;
+    if session.expires_at <= Utc::now().timestamp() + 60 && session.refresh_token.is_some() {
+        if let Err(error) = refresh_and_store(&state, &mut session).await {
+            eprintln!("Daymap session refresh will be retried later: {error}");
+        }
+    }
+    accounts.active = id;
+    let _ = save_accounts_file(&app, &accounts);
+    mark_session_saved(&app);
+    cache::set_disabled(false);
+    {
+        let mut guard = state
+            .auth
+            .lock()
+            .map_err(|_| "The session state is unavailable.".to_string())?;
+        guard.session = Some(session.clone());
+        guard.guest = false;
+    }
+    let _ = app.emit("session-restored", &session.user);
+    Ok(session.user)
+}
+
+#[tauri::command]
+pub fn daymap_remove_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<DaymapUser>, String> {
+    let mut accounts = accounts_file(&app);
+    delete_session_for(&id);
+    let existed = accounts.accounts.iter().any(|entry| entry.id == id);
+    accounts.accounts.retain(|entry| entry.id != id);
+    let was_active = accounts.active == id;
+    if was_active {
+        let _ = fix_active_account(&mut accounts);
+    }
+    save_accounts_file(&app, &accounts)?;
+    if existed {
+        crate::pair::note_account_removed(&app, "daymap", &id);
+    }
+    let guest = state.auth.lock().map(|guard| guard.guest).unwrap_or(false);
+    if guest {
+        return Ok(current_user(&state));
+    }
+    if accounts.active.is_empty() {
+        if let Ok(mut guard) = state.auth.lock() {
+            guard.session = None;
+        }
+        clear_session_marker(&app);
+        return Ok(None);
+    }
+    if was_active {
+        if let Some(session) = load_session_for(&accounts.active) {
+            if let Ok(mut guard) = state.auth.lock() {
+                guard.session = Some(session.clone());
+            }
+            return Ok(Some(session.user));
+        }
+    }
+    Ok(current_user(&state))
+}
+
+#[tauri::command]
+pub fn daymap_set_biometric(app: AppHandle, id: String, enabled: bool) -> Result<(), String> {
+    let mut accounts = accounts_file(&app);
+    let Some(account) = accounts.accounts.iter_mut().find(|entry| entry.id == id) else {
+        return Err("That Daymap account is no longer saved.".to_string());
+    };
+    if account.needs_sign_in {
+        return Err("Sign in to that account before changing its unlock setting.".to_string());
+    }
+    account.biometric = enabled;
+    save_accounts_file(&app, &accounts)
+}
+
+#[cfg(target_os = "android")]
+fn load_legacy_session() -> Option<StoredSession> {
+    let path = session_file().ok()?;
+    let data = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&data).ok()
+}
+
+#[cfg(target_os = "android")]
+fn delete_legacy_session() {
     if let Ok(path) = session_file() {
         let _ = fs::remove_file(path);
     }

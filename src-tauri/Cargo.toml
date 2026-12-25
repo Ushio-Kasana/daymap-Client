@@ -1,6 +1,6 @@
 [package]
 name = "daymap-tauri"
-version = "0.2.3"
+version = "0.2.4"
 description = "A fast, unofficial desktop client for Daymap"
 authors = ["Daymap Client contributors"]
 edition = "2021"
@@ -16,6 +16,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+# Reads and writes the URIs the phone picker and save dialog return
+# (content:// on Android, file:// on iOS) through the platform's own resolver.
+tauri-plugin-fs = "2"
 # Opening a web link has to go through the plugin: the `open` crate spawns a
 # desktop command, and a phone has no shell to spawn.  tauri-plugin-opener hands
 # the URL to the system browser on every platform, iOS and Android included.
@@ -44,10 +47,10 @@ glib = { path = "vendor/glib" }
 # mobile; desktops keep trusting the operating system's store, including any
 # certificates a school installs itself.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "rustls-tls-native-roots"] }
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "stream", "rustls-tls-webpki-roots"] }
 
 # Configuration sharing derives each interface's broadcast address with
 # getifaddrs, because iOS refuses a send to 255.255.255.255.

@@ -80,6 +80,28 @@ Android on a device.
   profiles and configuration all arrive. The transport still needs both devices on the same
   network; that part is unsolved by design.
 
+## Accounts and guest access
+
+- [ ] **Switch between saved accounts.** Add an account switcher so more than one Daymap
+  account and more than one Canvas account can stay signed in at the same time, with one
+  active account per portal. Canvas and Daymap already have separate storage, so both can be
+  connected together; the switcher should let the user change which one is on screen without
+  signing out. Each saved account needs its own keychain entry, offline cache, local profile
+  and pairing/configuration identity so switching never mixes data between accounts, and
+  signing out should remove only the chosen account.
+- [ ] **Multiple accounts of each portal.** Allow a second school's Daymap account or a
+  second university's Canvas account to be added from Settings, with clear names and
+  pictures in the switcher. Keep Canvas tokens and Daymap sessions in separate keychain
+  entries per account (not one shared entry), keep caches and cosmetics account-scoped, and
+  show which account a page, update check or cache belongs to. Existing single-account data
+  needs a migration into the first saved account on upgrade.
+- [ ] **Guest mode.** For a friend signing in on someone else's laptop: the account works
+  for the whole session but nothing is written to the keychain, offline cache, local profile
+  or configuration sharing. A guest is signed out when the app closes or when they choose
+  **Sign out**, and any in-memory data is cleared at that point. Remembered accounts must be
+  untouched, and the guest session must never replace or merge with them. Offer it as a
+  clearly marked option on the setup screen, with a visible guest marker while active.
+
 ## Ideas for later releases
 
 - [ ] **An Apple Watch companion (later release).** Tauri cannot build for watchOS — there is no
@@ -133,3 +155,27 @@ Android on a device.
   (including classes the user is no longer in) and mark assignments as not
   overdue, so false positives such as written Maths and English work can be
   corrected locally.
+
+## Canvas (2026-12-01)
+
+- [x] **A Canvas account on the setup screen.** First setup offers Daymap or Canvas; Canvas
+  takes the university's Canvas address plus an access token, verifies the token, and lists the
+  account's courses. The token lives in its own keychain entry and the account in its own
+  `canvas` folder, so Daymap's session, cache and settings are untouched.
+- [x] **Canvas coursework.** Canvas opens in the Daymap interface with Overview, Tasks,
+  Messages, Notices, Courses and Files, assignment briefs, submission state and released
+  marks, course files, hand-ins by file upload, typed text or a link, and uploading into the
+  account's own Canvas files. Nothing from Canvas is merged into the Daymap pages, by choice.
+- [x] **A Timetable only when there is one.** Canvas has no timetable, only a calendar, so the
+  page and its nav row are hidden until the account has dated events.
+- [ ] **A combined view.** Show Daymap and Canvas tasks on one page, for anyone who has both.
+  Deliberately not started: the portals stay separate until the Canvas screens have been used
+  against a real account. That has now happened (2026-12-05: Overview, Tasks and a brief,
+  Messages, Courses and Files read from a live account), so this is unblocked when it is wanted.
+- [ ] **Canvas sign-in without a token.** Some universities disable student access tokens
+  (Account → Settings hides **New Access Token**). For those, sign in through Canvas in the
+  app's own window and keep that session, the way the Daymap sign-in already works.
+- [ ] **A name for both portals.** The app, repository and docs are named after Daymap while it
+  can now hold a Canvas account too. Renaming is deliberately separate work: the display name
+  and repository are easy, but the bundle identifier decides the keychain entry, the data
+  folder, pairing and the update history, so changing it needs a migration rather than a rename.

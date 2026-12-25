@@ -27,6 +27,10 @@ pub struct CacheSettings {
     /// search asks Daymap unless the user opts in. Parent names are never kept.
     #[serde(default = "disabled")]
     pub contacts: bool,
+    /// Canvas assignment, course and personal files up to 2 MB, downloaded in
+    /// the background and kept for offline download.
+    #[serde(default = "enabled")]
+    pub files: bool,
 }
 
 impl Default for CacheSettings {
@@ -34,6 +38,7 @@ impl Default for CacheSettings {
         Self {
             content: true,
             contacts: false,
+            files: true,
         }
     }
 }
@@ -75,6 +80,10 @@ pub fn contacts_enabled(app: &AppHandle) -> bool {
     load(app).contacts
 }
 
+pub fn files_enabled(app: &AppHandle) -> bool {
+    load(app).files
+}
+
 /// The architecture this build is running on, so the update check can offer the
 /// installer built for it when a release ships several. The handle is unused: a
 /// zero-argument command was compiled but its name was dropped from the release
@@ -96,5 +105,6 @@ pub fn save_cache_settings(app: AppHandle, settings: CacheSettings) -> Result<()
     // computer rather than merely unused. A failure here doesn't undo the
     // setting: the filter in `cache` still refuses to read or rewrite it.
     let _ = crate::cache::apply_cache_settings(&app);
+    crate::canvas_cache::apply_settings(&app);
     Ok(())
 }

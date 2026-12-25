@@ -485,7 +485,7 @@ async fn fetch_file_to_path(
     api_base: &str,
     token: &str,
     file_id: i64,
-    destination: &std::path::Path,
+    destination: &str,
 ) -> Result<DownloadedFile, MessageError> {
     use tauri::Emitter;
     use tokio::io::AsyncWriteExt;
@@ -517,9 +517,15 @@ async fn fetch_file_to_path(
         .unwrap_or_default();
 
     let total = response.content_length().filter(|size| *size > 0);
-    let mut file = tokio::fs::File::create(destination)
-        .await
-        .map_err(|error| failure(format!("Couldn't save the file: {error}")))?;
+    let mut file = if let Some(path) = crate::paths::local_path(destination) {
+        tokio::fs::File::create(path)
+            .await
+            .map_err(|error| failure(format!("Couldn't save the file: {error}")))?
+    } else {
+        let file = crate::paths::open_write(app, destination)
+            .map_err(|error| failure(format!("Couldn't save the file: {error}")))?;
+        tokio::fs::File::from_std(file)
+    };
     let mut downloaded = 0u64;
     let mut head: Vec<u8> = Vec::with_capacity(HINT_BYTES);
     let _ = app.emit(DOWNLOAD_EVENT, DownloadProgress { file_id, downloaded, total });
@@ -882,24 +888,41 @@ pub async fn download_assignment_file(
         return Err("Choose where to save the file first.".to_string());
     }
     let http = state.http.clone();
-    let path = std::path::PathBuf::from(&destination);
+    let task_app = app.clone();
+    let target = destination.clone();
     let result = with_authenticated(state.inner(), move |session, token| {
         let http = http.clone();
-        let app = app.clone();
-        let path = path.clone();
+        let task_app = task_app.clone();
+        let target = target.clone();
         async move {
-            fetch_file_to_path(&app, &http, &session.api_base, &token, file_id, &path).await
+            fetch_file_to_path(
+                &task_app,
+                &http,
+                &session.api_base,
+                &token,
+                file_id,
+                &target,
+            )
+            .await
         }
     })
     .await;
+    let local = crate::paths::local_path(&destination);
     match result {
         Ok(file) => {
-            let saved = save_with_type(&std::path::PathBuf::from(&destination), &file);
-            Ok(saved.to_string_lossy().to_string())
+            if let Some(path) = local.as_ref() {
+                let saved = save_with_type(path, &file);
+                Ok(saved.to_string_lossy().to_string())
+            } else {
+                Ok(crate::paths::saved_label(&app, &destination))
+            }
         }
         Err(error) => {
             // Don't leave a half-written file behind after a failed download.
-            let _ = std::fs::remove_file(&destination);
+            // A save-dialog URI is owned by the system picker, so it is left as is.
+            if let Some(path) = local.as_ref() {
+                let _ = std::fs::remove_file(path);
+            }
             Err(error)
         }
     }
@@ -1110,12 +1133,9 @@ pub async fn upload_assignment_file(
     mime: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let file_name = Path::new(&path)
-        .file_name()
-        .map(|value| value.to_string_lossy().to_string())
-        .filter(|value| !value.is_empty())
+    let file_name = crate::paths::file_name(&path)
         .ok_or_else(|| "That file has no name.".to_string())?;
-    let data = std::fs::read(&path)
+    let data = crate::paths::read_bytes(&app, &path)
         .map_err(|error| format!("Couldn't read the selected file: {error}"))?;
     if data.is_empty() {
         return Err("The selected file is empty.".to_string());

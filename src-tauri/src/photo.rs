@@ -24,7 +24,13 @@ pub async fn load_profile_photo(
     refresh: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let cached = cached_photo(&app);
+    // A guest session never reads or replaces the saved account's picture.
+    let guest = state
+        .auth
+        .lock()
+        .map(|guard| guard.guest)
+        .unwrap_or(false);
+    let cached = if guest { None } else { cached_photo(&app) };
     if !refresh.unwrap_or(false) {
         if let Some(photo) = cached.clone() {
             return Ok(photo);
@@ -49,7 +55,9 @@ pub async fn load_profile_photo(
 
     match result {
         Ok(bytes) => {
-            save_photo(&app, &bytes);
+            if !guest {
+                save_photo(&app, &bytes);
+            }
             Ok(data_url(&bytes))
         }
         // A picture saved earlier still beats initials when Daymap is offline.

@@ -75,9 +75,47 @@ export function setSyncDocument(
   return invoke("sync_set_document", { account, document, updatedAt });
 }
 
+/// A configuration the background service already holds. The service can
+/// receive one before this screen has mounted its listener, so the app reads
+/// it back at start instead of relying on the arrival event alone.
+export interface HeldSyncDocument {
+  account: string;
+  document: string;
+  updatedAt: number;
+}
+
+export function heldSyncDocument(): Promise<HeldSyncDocument | null> {
+  return invoke<HeldSyncDocument | null>("sync_held_document");
+}
+
 /// Try to reach the paired device now rather than at the next announcement.
 export function nudgeSync(): Promise<void> {
   return invoke("sync_nudge");
+}
+
+/// What the **Sync accounts** button did. `reached` is how many paired
+/// devices answered; the background sync still finishes the swap when none
+/// answered this time.
+export interface AccountSyncReport {
+  devices: number;
+  reached: number;
+  added: number;
+  updated: number;
+}
+
+/// Ask paired devices for their account list now, merge it, and announce this
+/// device's list so a newer login reaches the other device straight away.
+export function syncAccountsNow(): Promise<AccountSyncReport> {
+  return invoke<AccountSyncReport>("sync_accounts_now");
+}
+
+/// Accounts that arrived from a paired device. They need a sign-in on this
+/// device before they can be opened.
+export interface ReceivedAccounts {
+  added: number;
+  updated: number;
+  from: string;
+  name: string;
 }
 
 /// The moment of the last local change for an account, kept in this webview so

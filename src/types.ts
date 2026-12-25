@@ -35,6 +35,7 @@ export interface OverdueSettings {
 export interface CacheSettings {
   content: boolean;
   contacts: boolean;
+  files: boolean;
 }
 
 /// A colour in the advanced theme, with its place along the gradient.
@@ -318,4 +319,132 @@ export interface ClassTarget {
   eventId?: number | null;
   className?: string | null;
   classCode?: string | null;
+}
+
+/// A connected Canvas account. It is stored apart from the Daymap session: its
+/// token sits in its own keychain entry and its record in its own folder, so
+/// the two portals can be connected and signed out independently.
+export interface CanvasAccount {
+  /// The address as it was typed, without the scheme.
+  instance: string;
+  /// The API base, for example https://canvas.example.edu.
+  baseUrl: string;
+  userId: string;
+  name: string;
+  savedAt: string;
+  /// Set for an account shared from a paired device before this device has
+  /// signed in to it.
+  needsSignIn?: boolean;
+}
+
+/// One active Canvas course, as `/api/v1/courses` returns it.
+export interface CanvasCourse {
+  id: string;
+  name: string;
+  code: string;
+}
+
+/// A course with the grade Canvas releases for it, if the school releases one.
+export interface CanvasCourseSummary {
+  id: string;
+  name: string;
+  code: string;
+  score?: string | null;
+  grade?: string | null;
+}
+
+/// One Canvas assignment with the current user's submission inline.
+export interface CanvasTask {
+  id: string;
+  courseId: string;
+  courseName: string;
+  title: string;
+  dueAt?: string | null;
+  points?: number | null;
+  htmlUrl?: string | null;
+  description?: string | null;
+  submitted: boolean;
+  graded: boolean;
+  missing: boolean;
+  late: boolean;
+  score?: number | null;
+  submissionTypes: string[];
+  /// Files the teacher attached to the assignment, or linked in its brief.
+  files?: CanvasFile[];
+  /// Files the student uploaded for their submission.
+  work?: CanvasFile[];
+}
+
+export interface CanvasAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  postedAt?: string | null;
+  author?: string | null;
+  courseName?: string | null;
+  htmlUrl?: string | null;
+}
+
+export interface CanvasConversation {
+  id: string;
+  subject: string;
+  preview: string;
+  updatedAt?: string | null;
+  unread: boolean;
+  people: string[];
+  messageCount: number;
+}
+
+export interface CanvasEvent {
+  id: string;
+  title: string;
+  startAt?: string | null;
+  endAt?: string | null;
+  allDay?: boolean;
+  location?: string | null;
+  description?: string | null;
+  courseName?: string | null;
+  htmlUrl?: string | null;
+}
+
+export interface CanvasDashboard {
+  account: CanvasAccount;
+  courses: CanvasCourseSummary[];
+  tasks: CanvasTask[];
+  announcements: CanvasAnnouncement[];
+  conversations: CanvasConversation[];
+  events: CanvasEvent[];
+  fetchedAt: string;
+  partial?: boolean;
+  /// True when this copy came from the offline cache rather than Canvas.
+  offline?: boolean;
+}
+
+export interface CanvasAttachment {
+  name: string;
+  url?: string | null;
+}
+
+export interface CanvasThreadMessage {
+  id: string;
+  body: string;
+  createdAt?: string | null;
+  author: string;
+  attachments: CanvasAttachment[];
+}
+
+export interface CanvasThread {
+  id: string;
+  subject: string;
+  people: string[];
+  messages: CanvasThreadMessage[];
+}
+
+export interface CanvasFile {
+  id: string;
+  name: string;
+  url?: string | null;
+  size?: number | null;
+  contentType?: string | null;
+  updatedAt?: string | null;
 }
