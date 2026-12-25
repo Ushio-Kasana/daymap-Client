@@ -82,20 +82,20 @@ Android on a device.
 
 ## Accounts and guest access
 
-- [ ] **Switch between saved accounts.** Add an account switcher so more than one Daymap
+- [x] **Switch between saved accounts.** Add an account switcher so more than one Daymap
   account and more than one Canvas account can stay signed in at the same time, with one
   active account per portal. Canvas and Daymap already have separate storage, so both can be
   connected together; the switcher should let the user change which one is on screen without
   signing out. Each saved account needs its own keychain entry, offline cache, local profile
   and pairing/configuration identity so switching never mixes data between accounts, and
   signing out should remove only the chosen account.
-- [ ] **Multiple accounts of each portal.** Allow a second school's Daymap account or a
+- [x] **Multiple accounts of each portal.** Allow a second school's Daymap account or a
   second university's Canvas account to be added from Settings, with clear names and
   pictures in the switcher. Keep Canvas tokens and Daymap sessions in separate keychain
   entries per account (not one shared entry), keep caches and cosmetics account-scoped, and
   show which account a page, update check or cache belongs to. Existing single-account data
-  needs a migration into the first saved account on upgrade.
-- [ ] **Guest mode.** For a friend signing in on someone else's laptop: the account works
+  needs a migration into the first saved   account on upgrade.
+- [x] **Guest mode.** For a friend signing in on someone else's laptop: the account works
   for the whole session but nothing is written to the keychain, offline cache, local profile
   or configuration sharing. A guest is signed out when the app closes or when they choose
   **Sign out**, and any in-memory data is cleared at that point. Remembered accounts must be
@@ -104,6 +104,25 @@ Android on a device.
 
 ## Ideas for later releases
 
+- [ ] **More interface languages.** Translate the interface into Chinese, Japanese, Hindi,
+  Korean, Russian and German. Add a language picker in Appearance and on the setup screen,
+  remember the choice per device, and format dates and numbers for each language. Start with
+  the React pages, then include update notices and error messages so each language feels
+  complete.
+- [ ] **A browser (web) version, hosted or self-hosted (idea).** Run the same interface in a
+  browser so a school laptop or Chromebook needs no install. There are two possible forms: a
+  public hosted site, and an optional self-hosted copy that a school or user runs on their own
+  server, computer or small container. A self-hosted copy could reuse the Rust backend as a
+  small HTTP server, which keeps tokens out of the browser, avoids CORS and leaves account
+  data under that host's control. The hosted site has more limits: the Rust side goes away,
+  so requests from the browser depend on Daymap's and Canvas's CORS headers, and the session
+  needs a browser store (in memory, or an opt-in encrypted IndexedDB store). The `daymap://`
+  sign-in deep link becomes a callback page, the offline cache moves to IndexedDB, downloads
+  use the browser's own flow, and configuration sharing over UDP and the native Liquid Glass
+  tab bar have no direct equivalent. A read-only dashboard and timetable is the realistic
+  first step; messages and uploads need a small server proxy or the self-hosted backend.
+  Check CORS and Canvas token access before building anything, since those findings decide
+  whether a version without a backend is possible.
 - [ ] **An Apple Watch companion (later release).** Tauri cannot build for watchOS — there is no
   WKWebView on the watch and the Rust core does not run there — so this would be a separate
   native SwiftUI target added to the Xcode project `tauri ios init` generates. Keep it to two
@@ -116,16 +135,6 @@ Android on a device.
   build step, and installing a watch extension through Sideloadly is not a documented path —
   expect Xcode with your own team, under the same seven-day free-account signing as the phone
   app.
-- [ ] **A fully web-based version (idea).** The same interface served in a browser rather than
-  bundled as a Tauri app, for a school laptop that installs nothing or a Chromebook. It is not
-  a straight reuse of `dist`: the Rust side goes away, so every request would go from the
-  browser straight to Daymap and depend on Daymap's CORS headers — check that before building
-  anything, since it is the one finding that could rule the whole idea out. The session would
-  need somewhere a browser can keep it (in memory, or an opt-in encrypted IndexedDB store),
-  the `daymap://` sign-in deep link becomes a hosted callback page, the offline cache moves to
-  IndexedDB, downloads go through the browser's own flow, and configuration sharing over UDP
-  and the native tab bar have no equivalent. A read-only dashboard and timetable is the
-  realistic first step; uploads and messages may need a small hosted proxy.
 
 ## Features
 

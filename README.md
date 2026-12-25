@@ -4,18 +4,21 @@
   <img src="src-tauri/icons/app-icon.png" alt="Daymap app icon" width="128" />
 </p>
 
-A fast, unofficial Daymap client for **macOS, Windows and Linux**, with early builds for
-**iPhone and Android**, built with Tauri, React and Rust.
+A fast, unofficial client for **Daymap and Canvas LMS** on **macOS, Windows and Linux**, with
+early builds for **iPhone and Android**, built with Tauri, React and Rust.
 
 > [!WARNING]
-> **Unofficial client — not affiliated with, endorsed by, or supported by Daymap or any school.**
+> **Unofficial client — not affiliated with, endorsed by, or supported by Daymap, Canvas,
+> Instructure or any school.**
 >
 > - Use it at your own risk. Your school's acceptable-use policy may restrict third-party
->   clients, and this app could stop working whenever Daymap changes its API.
-> - It talks to the same service your school's Daymap mobile site uses, with your own account,
->   and sends nothing to any third-party server.
-> - Your password is only ever typed on your school's own login page. Tokens are held in the
->   operating system keychain by the Rust backend and never exposed to the webview.
+>   clients, and this app could stop working whenever Daymap or Canvas changes its API.
+> - It talks to the same service your school's Daymap mobile site uses, or to the Canvas
+>   address you enter, with your own account, and sends nothing to any third-party server.
+> - Your password is only ever typed on your school's own login page, and a Canvas access
+>   token only on the setup screen. Saved Daymap session tokens and Canvas access tokens stay
+>   in the Rust backend (in the operating system keychain, or a private app file on Android)
+>   and are not handed back to the webview.
 > - No warranty of any kind. Read the code before trusting it with a school account.
 
 ## Download
@@ -40,6 +43,28 @@ testing, so they are not behind the download buttons or in the published install
 phones but not others.** There are no confirmed working Android devices yet: it installs, opens
 and signs in, but it is the least tested build Daymap has and parts of it still do not behave
 the way they do on a desktop or an iPhone.
+
+## Canvas LMS
+
+Daymap Client also works as an unofficial **Canvas LMS** client. The setup screen offers
+**Canvas** next to Daymap. Choose **Canvas**, enter the address your university uses in a
+browser, and paste an access token from Canvas **Account → Settings → New Access Token**. The
+app checks the token against Canvas before it saves it. The token screen also has an **Open
+your Canvas site to create a token** button and short steps for finding the menu.
+
+Canvas opens in the same interface as Daymap: **Overview**, **Tasks**, **Messages**,
+**Notices**, **Courses**, **Files**, **Appearance** and **Settings**. You can read assignment
+briefs, see submission state and released marks, hand in work by file upload, typed text or
+link, download course files, upload to your own Canvas files, and keep using saved data when
+you are offline. Canvas has no timetable of its own, so its **Timetable** page shows the
+account's calendar events and appears only when the account has dated events.
+
+Daymap and Canvas are kept apart. Each account has its own sign-in, stored credential, cache,
+offline data and local profile, and pages from one portal never mix with the other. You can
+save several Daymap and Canvas accounts, switch between them, share the account list between
+paired devices, and open a guest session that saves nothing. A **Preview Canvas with sample
+data** option lets you try the Canvas pages without an account. See the [Features](#features)
+list below for the full Canvas set.
 
 ## Release notes
 
@@ -133,6 +158,9 @@ Working today:
   Courses page with scores and files, with work handed in by uploading a file from a task.
   The two portals are kept apart — their own sign-in, their own keychain entry, their own
   folder — and their pages are never mixed together.
+- ✅ Multiple saved accounts for both Daymap and Canvas, an account switcher with per-account
+  Face ID/Touch ID switches, paired devices that can share the account list, and guest
+  sessions that save nothing on the device.
 - ✅ A sample-data preview mode for looking around without an account.
 - ✅ Early iPhone and Android builds of the same interface: a floating tab bar, one pane at a
   time for Tasks, Messages and Notices, a phone-shaped sign-in page, and swipe-down refresh.
@@ -146,14 +174,13 @@ Working today:
 
 Planned for later sessions:
 
-- ☐ Switching between saved accounts, with more than one Daymap account and more than one
-  Canvas account signed in at once and one active account per portal.
-- ☐ A guest mode that signs in only until the app closes or the guest signs out, keeping
-  nothing on the computer and leaving saved accounts untouched.
 - ☐ Native desktop notifications for new tasks, messages and notices.
 - ☐ Contact export (CSV).
 - ☐ Optional menu-bar / tray behaviour.
 - ☐ Richer attachment previews inside messages.
+- ☐ More interface languages: Chinese, Japanese, Hindi, Korean, Russian and German.
+- ☐ A web version that runs in a browser without an install, and an optional self-hosted
+  version that a school or user can run on their own server.
 
 See [TODO.md](TODO.md) for the full working list, including reported bugs and
 platform build targets.
