@@ -8654,16 +8654,33 @@ html[data-native-tabbar] .app-shell > .sidebar {
 }
 
 
-/* Interface language picker: in Appearance and on the setup screen. */
+/* Interface language picker: on the sign-in screen and in Appearance. */
 .login-language-row {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-bottom: 14px;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 620;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 11px;
+  margin-bottom: 18px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 7px 8px 7px 12px;
+}
+
+.login-language-label {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.login-language-label svg {
+  flex: 0 0 auto;
+  color: var(--accent);
 }
 
 .language-select {
@@ -8676,6 +8693,19 @@ html[data-native-tabbar] .app-shell > .sidebar {
   font-family: inherit;
   font-size: 11px;
   padding: 5px 8px;
+}
+
+.login-language-select {
+  flex: 1 1 auto;
+  min-width: 120px;
+  max-width: 190px;
+  min-height: 34px;
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 9px;
 }
 
 .language-select:focus-visible {

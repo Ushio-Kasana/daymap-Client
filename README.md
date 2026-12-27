@@ -201,8 +201,9 @@ Working today:
   Face ID/Touch ID switches, paired devices that can share the account list, and guest
   sessions that save nothing on the device.
 - ✅ Interface languages: English, Simplified Chinese, Japanese, Hindi, Korean, Russian and
-  German. A language picker sits in Appearance and on the setup screen, and the choice is kept
-  on the device. Dates, times and numbers follow the chosen language. Interface text, the
+  German. The app starts in the system language when it is one of the seven and follows it
+  until you pick a language. A globe and language dropdown sit at the top of the sign-in
+  screen, and a language picker is in Appearance; the choice is kept on the device. Dates, times and numbers follow the chosen language. Interface text, the
   setup screen, Canvas, update notices and frontend error messages are translated; error
   messages returned by the Rust backend are still in English. Screenshot guides for each
   language are under [Other languages](#other-languages).

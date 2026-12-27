@@ -110,7 +110,9 @@ Android on a device.
   the React pages, then include update notices and error messages so each language feels
   complete. Built 2026-12-26: all React pages, the setup screen, Settings/Appearance, Canvas,
   date and time labels, number formatting, update notices and frontend error/status messages
-  are translated, and the language is remembered on the device. Still in English: error
+  are translated, and the language is remembered on the device. Added 2026-12-27: the app
+  starts in the system language until a language is picked, and the sign-in screen shows a
+  globe with a language dropdown at the top. Still in English: error
   messages returned by the Rust backend.
 - [ ] **A browser (web) version, hosted or self-hosted (idea).** Run the same interface in a
   browser so a school laptop or Chromebook needs no install. There are two possible forms: a

@@ -79,18 +79,49 @@ for (const area of AREA_CATALOGS) {
   }
 }
 
-function readStoredLanguage(): Language {
+/// Matches a language tag such as `de-DE`, `zh-Hans` or `en_AU` to an offered
+/// language by its primary subtag. Returns null for languages not offered.
+function matchLanguage(tag: string | null | undefined): Language | null {
+  if (!tag) return null;
+  const primary = tag.trim().toLowerCase().split(/[-_]/, 1)[0];
+  return isLanguage(primary) ? primary : null;
+}
+
+/// The first offered language in the system's preferred languages, in order.
+/// English is the fallback when none of them is offered.
+export function detectSystemLanguage(preferred?: readonly string[]): Language {
   try {
-    if (typeof window === "undefined") return "en";
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    return isLanguage(saved) ? saved : "en";
+    const tags =
+      preferred ??
+      (typeof navigator !== "undefined"
+        ? [...(navigator.languages ?? []), navigator.language]
+        : []);
+    for (const tag of tags) {
+      const match = matchLanguage(tag);
+      if (match) return match;
+    }
   } catch {
-    // Unavailable storage means the default language.
-    return "en";
+    // No navigator, or the system languages could not be read.
+  }
+  return "en";
+}
+
+/// The language the user chose on this device, or null when they have not
+/// chosen one yet.
+function readStoredLanguage(): Language | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    return isLanguage(saved) ? saved : null;
+  } catch {
+    // Unavailable storage is the same as no saved choice.
+    return null;
   }
 }
 
-let currentLanguage: Language = readStoredLanguage();
+// Until the user picks a language, follow the system language: the app starts
+// in it on every launch, so changing the system language changes the app too.
+let currentLanguage: Language = readStoredLanguage() ?? detectSystemLanguage();
 const listeners = new Set<() => void>();
 
 function applyDocumentLanguage(language: Language): void {

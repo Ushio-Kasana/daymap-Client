@@ -11,8 +11,10 @@ All notable changes to Daymap Client are documented here. The format follows
 ### Added
 
 - **Seven interface languages.** The interface can now be shown in English, Simplified Chinese,
-  Japanese, Hindi, Korean, Russian or German. The language picker is at the top of Appearance
-  and on the setup screen, and the choice is kept on the device for both portals. All React
+  Japanese, Hindi, Korean, Russian or German. The app starts in the system language when it is
+  one of the seven and keeps following it until you choose a language yourself. A globe with a
+  language dropdown sits at the top of the sign-in screen, and the language picker is in
+  Appearance; the choice is kept on the device for both portals. All React
   pages are translated — Daymap, Canvas, the setup screen, Appearance, Settings, the profile
   switcher, error/status messages and update labels — and dates, times and numbers use the
   chosen language's formats. Text that comes from Daymap, Canvas or the Rust backend stays as

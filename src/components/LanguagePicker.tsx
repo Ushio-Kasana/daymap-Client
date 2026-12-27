@@ -29,10 +29,13 @@ export function LanguagePicker({ variant = "settings" }: { variant?: "settings" 
 
   if (variant === "login") {
     return (
-      <label className="login-language-row">
-        <span>{t("Language")}</span>
+      <div className="login-language-row">
+        <span className="login-language-label">
+          <Icon name="globe" size={15} />
+          <span>{t("Language")}</span>
+        </span>
         {select}
-      </label>
+      </div>
     );
   }
 
