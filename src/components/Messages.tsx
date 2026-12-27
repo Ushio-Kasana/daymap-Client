@@ -24,6 +24,7 @@ import type {
   MessagePerson,
 } from "../types";
 import { useNarrowScreen } from "../useNarrowScreen";
+import { t } from "../i18n";
 import type { OverviewOpen } from "./Overview";
 import { ColourSwatches } from "./ColourSwatches";
 import { FileTypeBadge } from "./FileTypeBadge";
@@ -174,6 +175,10 @@ export function Messages({
   }, [folderId, demo, reloadToken]);
 
   const availableFolders = folders.length > 0 ? folders : DEFAULT_FOLDERS;
+  const folderTitle = (folder?: MessageFolder | null): string => {
+    const title = folder?.title?.trim();
+    return title ? t(title) : t("Folder");
+  };
   const displayed = useMemo(
     () => sortMessages(folderId === "1" ? dashboard.messages : folderMessages),
     [dashboard.messages, folderId, folderMessages],
@@ -277,15 +282,15 @@ export function Messages({
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search messages"
-                aria-label="Search messages"
+                placeholder={t("Search messages")}
+                aria-label={t("Search messages")}
               />
               {query && (
                 <button
                   type="button"
                   className="clear-search"
                   onClick={() => setQuery("")}
-                  aria-label="Clear search"
+                  aria-label={t("Clear search")}
                 >
                   <Icon name="close" size={13} />
                 </button>
@@ -296,14 +301,14 @@ export function Messages({
               className="compose-button"
               onClick={() => openCompose()}
               disabled={demo}
-              title={demo ? "Sending is disabled in sample mode" : "New message"}
-              aria-label="New message"
+              title={demo ? t("Sending is disabled in sample mode") : t("New message")}
+              aria-label={t("New message")}
             >
               <Icon name="compose" size={17} />
             </button>
           </div>
 
-          <div className="folder-strip" role="tablist" aria-label="Message folders">
+          <div className="folder-strip" role="tablist" aria-label={t("Message folders")}>
             {availableFolders.map((folder) => (
               <button
                 key={folder.id}
@@ -314,7 +319,7 @@ export function Messages({
                 onClick={() => selectFolder(folder.id)}
               >
                 <Icon name={folderIcon(folder)} size={13} />
-                <span>{folder.title}</span>
+                <span>{folderTitle(folder)}</span>
               </button>
             ))}
           </div>
@@ -331,32 +336,30 @@ export function Messages({
           {loadingFolder ? (
             <div className="message-list-loading">
               <span className="spinner" />
-              <span>Obtaining {currentFolder?.title ?? "messages"}…</span>
+              <span>{t("Obtaining {folder}…", { folder: folderTitle(currentFolder) })}</span>
             </div>
           ) : filtered.length === 0 ? (
             <div className="empty-state small message-empty">
               <Icon name={emptyIcon} size={31} />
               <strong>
                 {query
-                  ? "No matching messages"
+                  ? t("No matching messages")
                   : obtaining && folderId === "1"
-                    ? "Obtaining messages…"
-                    : folderId === "1"
-                      ? "Inbox is empty"
-                      : `${currentFolder?.title ?? "Folder"} is empty`}
+                    ? t("Obtaining messages…")
+                    : t("{folder} is empty", { folder: folderTitle(currentFolder) })}
               </strong>
               <span>
                 {query
-                  ? "Try a different subject, sender or phrase."
+                  ? t("Try a different subject, sender or phrase.")
                   : obtaining && folderId === "1"
-                    ? "Daymap is still loading your inbox."
+                    ? t("Daymap is still loading your inbox.")
                     : folderId === "2"
-                      ? "Messages you send will appear here."
+                      ? t("Messages you send will appear here.")
                       : folderId === "3"
-                        ? "Archived messages will appear here."
+                        ? t("Archived messages will appear here.")
                         : folderId === "10"
-                          ? "Messages sent by email and SMS will appear here."
-                          : "Messages in this folder will appear here."}
+                          ? t("Messages sent by email and SMS will appear here.")
+                          : t("Messages in this folder will appear here.")}
               </span>
             </div>
           ) : (
@@ -390,7 +393,7 @@ export function Messages({
                     className="message-list-preview"
                     title={stripHtml(message.text, 1_000) || undefined}
                   >
-                    {stripHtml(message.text, 140) || "No preview available."}
+                    {stripHtml(message.text, 140) || t("No preview available.")}
                   </span>
                 </span>
                 <span className="message-row-flags">
@@ -413,7 +416,7 @@ export function Messages({
             onClick={() => setSelectedId(null)}
           >
             <Icon name="left" size={15} />
-            <span>All messages</span>
+            <span>{t("All messages")}</span>
           </button>
         )}
         {selectedMessage ? (
@@ -432,8 +435,8 @@ export function Messages({
         ) : (
           <div className="empty-state">
             <Icon name="mail" size={38} />
-            <strong>Select a message</strong>
-            <span>Choose a message to read it here. Attachments open in Daymap.</span>
+            <strong>{t("Select a message")}</strong>
+            <span>{t("Choose a message to read it here. Attachments open in Daymap.")}</span>
           </div>
         )}
       </section>
@@ -505,7 +508,7 @@ export function MessageDetail({
   const sender = senderDisplayName(user, profile, message.senderName);
   const colour = profile ? senderColour(profile, message.senderName) : "";
   const subject = decodeHtmlEntities(message.subject);
-  const body = stripHtml(message.text, 200_000) || "This message has no text.";
+  const body = stripHtml(message.text, 200_000) || t("This message has no text.");
   const allowReply = !notice && Boolean(onRefresh);
   const meta = [message.sentTo, formatFullStamp(parseDaymapDate(message.sentOn))]
     .filter(Boolean)
@@ -526,7 +529,7 @@ export function MessageDetail({
       const picked = await openDialog({
         multiple: true,
         directory: false,
-        title: "Attach files",
+        title: t("Attach files"),
       });
       const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
       if (paths.length === 0) return;
@@ -587,25 +590,25 @@ export function MessageDetail({
                   className="secondary-button compact sender-colour-button"
                   onClick={() => setColourOpen((open) => !open)}
                   aria-expanded={colourOpen}
-                  title={`Set a colour for ${sender}`}
+                  title={t("Set a colour for {name}", { name: sender })}
                 >
                   <span
                     className={`colour-dot ${colour ? "" : "empty"}`}
                     style={colour ? { background: colour } : undefined}
                   />
-                  <span>Colour</span>
+                  <span>{t("Colour")}</span>
                 </button>
               )}
-              {!notice && !message.read && <span className="pill unread-pill">UNREAD</span>}
+              {!notice && !message.read && <span className="pill unread-pill">{t("UNREAD")}</span>}
               {!notice && message.sentTo && onPeople && (
                 <button
                   type="button"
                   className="secondary-button compact"
                   onClick={onPeople}
-                  title="See everyone this message was sent to"
+                  title={t("See everyone this message was sent to")}
                 >
                   <Icon name="people" size={13} />
-                  <span>People</span>
+                  <span>{t("People")}</span>
                 </button>
               )}
             </div>
@@ -614,10 +617,10 @@ export function MessageDetail({
           {!notice && profile && onProfileChange && colourOpen && (
             <div className="sender-colour-panel">
               <span>
-                Colour for <strong>{sender}</strong>
+                {t("Colour for")} <strong>{sender}</strong>
               </span>
               <ColourSwatches
-                label={`Colour for ${sender}`}
+                label={t("Colour for {name}", { name: sender })}
                 value={colour}
                 onPick={(next) => {
                   if (profile && onProfileChange) {
@@ -641,7 +644,7 @@ export function MessageDetail({
           {message.hasAttachments && (
             <div className="attachment-note">
               <Icon name="paperclip" size={15} />
-              <span>This message has attachments. Open it in Daymap to view them.</span>
+              <span>{t("This message has attachments. Open it in Daymap to view them.")}</span>
             </div>
           )}
 
@@ -653,7 +656,7 @@ export function MessageDetail({
               disabled={!schoolCode}
             >
               <Icon name="external" size={14} />
-              <span>Open in Daymap</span>
+              <span>{t("Open in Daymap")}</span>
             </button>
           </div>
         </div>
@@ -664,7 +667,7 @@ export function MessageDetail({
           <div className="reply-heading">
             <span>
               <Icon name="reply" size={14} />
-              Reply
+              {t("Reply")}
             </span>
             {sending && <span className="spinner" />}
           </div>
@@ -672,8 +675,8 @@ export function MessageDetail({
             className="reply-textarea"
             value={replyText}
             onChange={(event) => setReplyText(event.target.value)}
-            placeholder="Write a reply…"
-            aria-label="Reply text"
+            placeholder={t("Write a reply…")}
+            aria-label={t("Reply text")}
           />
           <div className="attach-row">
             <button
@@ -683,7 +686,7 @@ export function MessageDetail({
               disabled={demo || attaching}
             >
               <Icon name="paperclip" size={13} />
-              <span>{attaching ? "Uploading…" : "Attach files"}</span>
+              <span>{attaching ? t("Uploading…") : t("Attach files")}</span>
             </button>
             {attachments.map((file) => (
               <span key={file.id} className="attachment-chip">
@@ -691,7 +694,7 @@ export function MessageDetail({
                 {file.name}
                 <button
                   type="button"
-                  aria-label={`Remove ${file.name}`}
+                  aria-label={t("Remove {name}", { name: file.name })}
                   onClick={() =>
                     setAttachments((current) =>
                       current.filter((item) => item.id !== file.id),
@@ -710,14 +713,14 @@ export function MessageDetail({
             </div>
           )}
           <div className="reply-actions">
-            <span>Replying to {sender}</span>
+            <span>{t("Replying to {name}", { name: sender })}</span>
             <button
               type="button"
               className="small-primary"
               onClick={() => void sendReply()}
               disabled={demo || sending || (!replyText.trim() && attachments.length === 0)}
             >
-              {sending ? "Sending…" : "Send Reply"}
+              {sending ? t("Sending…") : t("Send Reply")}
             </button>
           </div>
         </div>
@@ -808,7 +811,7 @@ function ComposeModal({
       const picked = await openDialog({
         multiple: true,
         directory: false,
-        title: "Attach files",
+        title: t("Attach files"),
       });
       const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
       if (paths.length === 0) return;
@@ -860,10 +863,10 @@ function ComposeModal({
       <div className="modal-card compose-modal" role="dialog" aria-modal="true" aria-labelledby="compose-title">
         <div className="modal-head">
           <div>
-            <h2 id="compose-title">New Message</h2>
-            <p>Send a message through Daymap.</p>
+            <h2 id="compose-title">{t("New Message")}</h2>
+            <p>{t("Send a message through Daymap.")}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("Close")}>
             <Icon name="close" size={17} />
           </button>
         </div>
@@ -872,11 +875,11 @@ function ComposeModal({
           {demo && (
             <div className="inline-note">
               <Icon name="info" size={14} />
-              <span>Sending is disabled in sample mode.</span>
+              <span>{t("Sending is disabled in sample mode.")}</span>
             </div>
           )}
 
-          <label className="compose-label">To</label>
+          <label className="compose-label">{t("To")}</label>
           {recipients.length > 0 && (
             <div className="contact-chips">
               {recipients.map((recipient) => (
@@ -889,7 +892,7 @@ function ComposeModal({
                         current.filter((person) => person.id !== recipient.id),
                       )
                     }
-                    aria-label={`Remove ${recipient.title}`}
+                    aria-label={t("Remove {name}", { name: recipient.title })}
                   >
                     <Icon name="close" size={10} />
                   </button>
@@ -903,8 +906,8 @@ function ComposeModal({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Add contacts by name (minimum 3 characters)"
-              aria-label="Search contacts"
+              placeholder={t("Add contacts by name (minimum 3 characters)")}
+              aria-label={t("Search contacts")}
               disabled={demo}
             />
             {searching && <span className="spinner" />}
@@ -928,7 +931,7 @@ function ComposeModal({
                     <span className="avatar person-avatar">{initialsFromName(person.title)}</span>
                     <span>
                       <strong>{person.title}</strong>
-                      <small>{person.typeLabel} · ID {person.id}</small>
+                      <small>{t("{type} · ID {id}", { type: person.typeLabel, id: person.id })}</small>
                     </span>
                     <Icon name="plus" size={15} />
                   </button>
@@ -940,17 +943,17 @@ function ComposeModal({
             !demo &&
             results.every((person) =>
               recipients.some((recipient) => recipient.id === person.id),
-            ) && <span className="compose-hint">No matching contacts.</span>}
+            ) && <span className="compose-hint">{t("No matching contacts.")}</span>}
 
           <label className="compose-label" htmlFor="compose-message">
-            Message
+            {t("Message")}
           </label>
           <textarea
             id="compose-message"
             className="compose-textarea"
             value={text}
             onChange={(event) => setText(event.target.value)}
-            placeholder="Write your message…"
+            placeholder={t("Write your message…")}
           />
 
           <div className="attach-row">
@@ -961,7 +964,7 @@ function ComposeModal({
               disabled={demo || attaching}
             >
               <Icon name="paperclip" size={13} />
-              <span>{attaching ? "Uploading…" : "Attach files"}</span>
+              <span>{attaching ? t("Uploading…") : t("Attach files")}</span>
             </button>
             {attachments.map((file) => (
               <span key={file.id} className="attachment-chip">
@@ -969,7 +972,7 @@ function ComposeModal({
                 {file.name}
                 <button
                   type="button"
-                  aria-label={`Remove ${file.name}`}
+                  aria-label={t("Remove {name}", { name: file.name })}
                   onClick={() =>
                     setAttachments((current) =>
                       current.filter((item) => item.id !== file.id),
@@ -991,10 +994,10 @@ function ComposeModal({
         </div>
 
         <div className="modal-footer">
-          <span>{text.length} characters</span>
+          <span>{t("{count} characters", { count: text.length })}</span>
           <div className="modal-actions">
             <button type="button" className="secondary-button" onClick={onClose}>
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -1002,7 +1005,7 @@ function ComposeModal({
               onClick={() => void send()}
               disabled={!canSend}
             >
-              {sending ? "Sending…" : "Send"}
+              {sending ? t("Sending…") : t("Send")}
             </button>
           </div>
         </div>
@@ -1045,7 +1048,7 @@ function PeopleModal({
     setLoading(parsed.people.length === 0 && !parsed.audience);
     if (demo) {
       if (parsed.people.length === 0 && !parsed.audience) {
-        setError("Recipient details are unavailable in sample mode.");
+        setError(t("Recipient details are unavailable in sample mode."));
       }
       return;
     }
@@ -1114,10 +1117,10 @@ function PeopleModal({
       <div className="modal-card people-modal" role="dialog" aria-modal="true" aria-labelledby="people-title">
         <div className="modal-head">
           <div>
-            <h2 id="people-title">People</h2>
-            <p>Who this message was sent to</p>
+            <h2 id="people-title">{t("People")}</h2>
+            <p>{t("Who this message was sent to")}</p>
           </div>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-button" onClick={onClose} aria-label={t("Close")}>
             <Icon name="close" size={17} />
           </button>
         </div>
@@ -1130,14 +1133,14 @@ function PeopleModal({
               </span>
               <span className="people-audience-copy">
                 <strong>{audience}</strong>
-                <small>Audience recorded by Daymap</small>
+                <small>{t("Audience recorded by Daymap")}</small>
               </span>
             </div>
           )}
           {loading ? (
             <div className="message-list-loading">
               <span className="spinner" />
-              <span>Loading people…</span>
+              <span>{t("Loading people…")}</span>
             </div>
           ) : error ? (
             <div className="inline-error">
@@ -1147,13 +1150,13 @@ function PeopleModal({
           ) : people.length === 0 ? (
             audience ? (
               <p className="compose-hint people-audience-note">
-                Daymap doesn't provide the individual names for this audience.
+                {t("Daymap doesn't provide the individual names for this audience.")}
               </p>
             ) : (
               <div className="empty-state small">
                 <Icon name="people" size={30} />
-                <strong>No people returned</strong>
-                <span>Daymap didn't provide the recipient list for this message.</span>
+                <strong>{t("No people returned")}</strong>
+                <span>{t("Daymap didn't provide the recipient list for this message.")}</span>
               </div>
             )
           ) : (
@@ -1163,14 +1166,16 @@ function PeopleModal({
                 <input
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Search people"
-                  aria-label="Search people"
+                  placeholder={t("Search people")}
+                  aria-label={t("Search people")}
                 />
               </div>
               <div className="people-summary">
                 <span>
-                  {people.length} recipients
-                  {selectedIds.size > 0 ? ` · ${selectedIds.size} selected` : ""}
+                  {t("{count} recipients", { count: people.length })}
+                  {selectedIds.size > 0
+                    ? ` · ${t("{count} selected", { count: selectedIds.size })}`
+                    : ""}
                 </span>
                 <button
                   type="button"
@@ -1181,7 +1186,7 @@ function PeopleModal({
                     )
                   }
                 >
-                  {allSelected ? "Clear All" : "Select All"}
+                  {allSelected ? t("Clear All") : t("Select All")}
                 </button>
               </div>
               <div className="people-list">
@@ -1204,7 +1209,7 @@ function PeopleModal({
                         <strong>{person.title}</strong>
                         <small>
                           {person.typeLabel}
-                          {person.id > 0 ? ` · ID ${person.id}` : ""}
+                          {person.id > 0 ? ` · ${t("ID {id}", { id: person.id })}` : ""}
                         </small>
                       </span>
                     </button>
@@ -1218,8 +1223,8 @@ function PeopleModal({
         {!loading && !error && people.length > 0 && (
           <div className="modal-footer">
             <span>
-              {selectedIds.size} selected
-              {selectedHasSynthetic ? " · some names have no contact id" : ""}
+              {t("{count} selected", { count: selectedIds.size })}
+              {selectedHasSynthetic ? ` · ${t("Some names have no contact id")}` : ""}
             </span>
             <button
               type="button"
@@ -1228,12 +1233,12 @@ function PeopleModal({
               disabled={selected.length === 0 || demo || selectedHasSynthetic}
               title={
                 selectedHasSynthetic
-                  ? "These names were listed without a contact id, so they can't be messaged from here."
+                  ? t("These names were listed without a contact id, so they can't be messaged from here.")
                   : undefined
               }
             >
               <Icon name="compose" size={13} />
-              Message Selected
+              {t("Message Selected")}
             </button>
           </div>
         )}

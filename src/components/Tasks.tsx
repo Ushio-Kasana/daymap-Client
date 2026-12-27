@@ -7,6 +7,7 @@ import {
 } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { errorText, fileNameFromPath, invoke, isTauri, openExternal } from "../api";
+import { formatNumber, t } from "../i18n";
 import {
   formatDueLabel,
   formatFullStamp,
@@ -70,6 +71,8 @@ const FILTERS: Array<{ id: TaskFilter; label: string }> = [
 interface TaskGroup {
   id: string;
   title: string;
+  /// Set when the title is interface text that should follow the language.
+  titleKey?: string;
   tasks: AssessmentTask[];
 }
 
@@ -170,7 +173,7 @@ export function Tasks({
               occupying the page with a field nobody asked for. */}
           {narrow && (
             <div className="phone-title-row">
-              <h2 className="phone-page-title">Tasks</h2>
+              <h2 className="phone-page-title">{t("Tasks")}</h2>
               <button
                 type="button"
                 className="phone-search-toggle"
@@ -182,7 +185,7 @@ export function Tasks({
                     setSearchOpen(true);
                   }
                 }}
-                aria-label={searchOpen ? "Close search" : "Search tasks"}
+                aria-label={searchOpen ? t("Close search") : t("Search tasks")}
                 aria-expanded={searchOpen}
               >
                 <Icon name={searchOpen ? "close" : "search"} size={16} />
@@ -192,7 +195,7 @@ export function Tasks({
           <div
             className="segmented"
             role="tablist"
-            aria-label="Task filter"
+            aria-label={t("Task filter")}
             style={{ "--segments": FILTERS.length } as CSSProperties}
           >
             <span
@@ -216,7 +219,7 @@ export function Tasks({
                 className={`segment ${filter === item.id ? "active" : ""}`}
                 onClick={() => setFilter(item.id)}
               >
-                {item.label}
+                {t(item.label)}
               </button>
             ))}
           </div>
@@ -226,8 +229,8 @@ export function Tasks({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search tasks, classes or teachers"
-              aria-label="Search tasks"
+              placeholder={t("Search tasks, classes or teachers")}
+              aria-label={t("Search tasks")}
               autoFocus={narrow && searchOpen}
             />
             {query && (
@@ -235,7 +238,7 @@ export function Tasks({
                 type="button"
                 className="clear-search"
                 onClick={() => setQuery("")}
-                aria-label="Clear search"
+                aria-label={t("Clear search")}
               >
                 <Icon name="close" size={13} />
               </button>
@@ -244,31 +247,31 @@ export function Tasks({
           )}
           <div className="task-view-row">
             <label className="task-view-field">
-              <span>Sort</span>
+              <span>{t("Sort")}</span>
               <select
                 className="task-select"
                 value={sort}
                 onChange={(event) => setSort(event.target.value as TaskSort)}
-                aria-label="Sort tasks"
+                aria-label={t("Sort tasks")}
               >
                 {SORTS.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.label}
+                    {t(item.label)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="task-view-field">
-              <span>Group by</span>
+              <span>{t("Group by")}</span>
               <select
                 className="task-select"
                 value={grouping}
                 onChange={(event) => setGrouping(event.target.value as TaskGrouping)}
-                aria-label="Group tasks"
+                aria-label={t("Group tasks")}
               >
                 {GROUPS.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.label}
+                    {t(item.label)}
                   </option>
                 ))}
               </select>
@@ -282,23 +285,23 @@ export function Tasks({
               <Icon name="tasks" size={30} />
               <strong>
                 {obtaining
-                  ? "Obtaining tasks…"
+                  ? t("Obtaining tasks…")
                   : filter === "completed"
-                    ? "Nothing completed yet"
-                    : "No tasks here"}
+                    ? t("Nothing completed yet")
+                    : t("No tasks here")}
               </strong>
               <span>
                 {obtaining
-                  ? "Daymap is still loading your assessment tasks."
+                  ? t("Daymap is still loading your assessment tasks.")
                   : filter === "completed"
-                    ? "Submitted and graded tasks will appear here."
-                    : "Tasks from Daymap will appear here after a refresh."}
+                    ? t("Submitted and graded tasks will appear here.")
+                    : t("Tasks from Daymap will appear here after a refresh.")}
               </span>
             </div>
           ) : (
             groups.map((group) => (
               <div className="task-group" key={group.id}>
-                <h4>{group.title}</h4>
+                <h4>{group.titleKey ? t(group.titleKey) : group.title}</h4>
                 {group.tasks.map((task) => (
                   <button
                     key={task.id}
@@ -317,7 +320,7 @@ export function Tasks({
                           const icon = classIconFor(profile, task.className, task.classCode);
                           return icon ? <span className="class-icon">{icon}</span> : null;
                         })()}
-                        {classNameFor(profile, task.className, task.classCode) || "Assessment"}
+                        {classNameFor(profile, task.className, task.classCode) || t("Assessment")}
                         {task.type ? ` · ${task.type}` : ""}
                       </small>
                     </span>
@@ -330,7 +333,7 @@ export function Tasks({
                           <Icon name="tasks" size={12} />
                         </span>
                       ) : taskIsOverdue(task, overdueSettings) ? (
-                        <small className="danger-text">Overdue</small>
+                                                  <small className="danger-text">{t("Overdue")}</small>
                       ) : null}
                     </span>
                   </button>
@@ -349,7 +352,7 @@ export function Tasks({
             onClick={() => setSelectedId(null)}
           >
             <Icon name="left" size={15} />
-            <span>All tasks</span>
+            <span>{t("All tasks")}</span>
           </button>
         )}
         {selected ? (
@@ -365,8 +368,8 @@ export function Tasks({
         ) : (
           <div className="empty-state">
             <Icon name="book" size={38} />
-            <strong>Select a task</strong>
-            <span>Choose an assessment task to see its class, teacher, due date and status.</span>
+            <strong>{t("Select a task")}</strong>
+            <span>{t("Choose an assessment task to see its class, teacher, due date and status.")}</span>
           </div>
         )}
       </section>
@@ -450,14 +453,14 @@ function TaskDetail({
       const selected = await openDialog({
         multiple: false,
         directory: false,
-        title: "Choose a file to upload",
+        title: t("Choose a file to upload"),
       });
       const path = Array.isArray(selected) ? selected[0] : selected;
       if (!path) return;
       setUploading(true);
       await invoke("upload_assignment_file", { taskId: task.id, path });
       await load();
-      setActionMessage(`Uploaded ${fileNameFromPath(path)}`);
+      setActionMessage(t("Uploaded {name}", { name: fileNameFromPath(path) }));
     } catch (cause) {
       setActionError(errorText(cause));
     } finally {
@@ -474,14 +477,14 @@ function TaskDetail({
     setActionError(null);
     setActionMessage(null);
     try {
-      const destination = await saveDialog({ defaultPath: file.name, title: "Save file" });
+      const destination = await saveDialog({ defaultPath: file.name, title: t("Save file") });
       if (!destination) return;
       setDownloadingId(file.id);
       const saved = await invoke<string>("download_assignment_file", {
         fileId: file.id,
         destination,
       });
-      setActionMessage(`Saved ${fileNameFromPath(saved) || file.name}`);
+      setActionMessage(t("Saved {name}", { name: fileNameFromPath(saved) || file.name }));
     } catch (cause) {
       setActionError(errorText(cause));
     } finally {
@@ -543,7 +546,7 @@ function TaskDetail({
             type="button"
             className="pill outline pill-button"
             style={{ color: taskTint(profile, task) }}
-            title={`Open ${classLabel}`}
+            title={t("Open {name}", { name: classLabel })}
             onClick={() =>
               onOpenClass({ className: task.className, classCode: task.classCode })
             }
@@ -572,7 +575,13 @@ function TaskDetail({
         ) : (
           task.maxMark != null &&
           task.maxMark > 0 &&
-          task.graded && <small>{Math.round(task.maxMark)} marks available</small>
+          task.graded && (
+            <small>
+              {t("{count} marks available", {
+                count: formatNumber(Math.round(task.maxMark)),
+              })}
+            </small>
+          )
         )}
       </div>
 
@@ -581,23 +590,25 @@ function TaskDetail({
           <Icon name="info" size={13} />
           <span>
             {locallyNotOverdue
-              ? "You marked this task as not overdue on this computer."
-              : `Overdue is muted for ${classLabel || "this class"} on this computer.`}
+              ? t("You marked this task as not overdue on this computer.")
+              : t("Overdue is muted for {class} on this computer.", {
+                  class: classLabel || t("this class"),
+                })}
           </span>
         </div>
       )}
 
       <div className="detail-grid">
-        <DetailRow label="Due" value={formatDueLabel(parseDaymapDate(task.dueDate))} danger={overdue} />
+        <DetailRow label={t("Due")} value={formatDueLabel(parseDaymapDate(task.dueDate))} danger={overdue} />
         <DetailRow
-          label="Set date"
+          label={t("Set date")}
           value={task.setDate ? formatDueLabel(parseDaymapDate(task.setDate)) : "—"}
         />
-        <DetailRow label="Class" value={classLabel || "—"} />
-        <DetailRow label="Teacher" value={teacherLabel || "—"} />
+        <DetailRow label={t("Class")} value={classLabel || "—"} />
+        <DetailRow label={t("Teacher")} value={teacherLabel || "—"} />
         {(task.workReceived || assignment?.workReceived) && (
           <DetailRow
-            label="Work received"
+            label={t("Work received")}
             value={formatFullStamp(
               parseDaymapDate(task.workReceived ?? assignment?.workReceived ?? null),
             )}
@@ -607,7 +618,7 @@ function TaskDetail({
 
       {task.status && !(task.overdue && !overdue) && (
         <div className="daymap-status">
-          <h4>DAYMAP STATUS</h4>
+          <h4>{t("DAYMAP STATUS")}</h4>
           <p>{task.status}</p>
         </div>
       )}
@@ -615,7 +626,7 @@ function TaskDetail({
       {desktop && loading && assignment === null && (
         <div className="detail-card assignment-loading">
           <span className="spinner" />
-          <span>Obtaining assignment…</span>
+          <span>{t("Obtaining assignment…")}</span>
         </div>
       )}
 
@@ -628,14 +639,14 @@ function TaskDetail({
 
       {description && (
         <section className="detail-card assignment-body">
-          <h4>DESCRIPTION</h4>
+          <h4>{t("DESCRIPTION")}</h4>
           <p>{description}</p>
         </section>
       )}
 
       {assignment && assignment.resources.length > 0 && (
         <FileCard
-          title="RESOURCES"
+          title={t("RESOURCES")}
           files={assignment.resources}
           busyId={downloadingId}
           profile={profile}
@@ -646,7 +657,7 @@ function TaskDetail({
       {assignment && (
         <section className="detail-card">
           <header className="file-card-head">
-            <h4>YOUR WORK</h4>
+            <h4>{t("YOUR WORK")}</h4>
             {assignment.detail.studentCanUpload && desktop && (
               <button
                 type="button"
@@ -655,12 +666,12 @@ function TaskDetail({
                 disabled={uploading}
               >
                 <Icon name="external" size={12} />
-                <span>{uploading ? "Uploading…" : "Upload"}</span>
+                <span>{uploading ? t("Uploading…") : t("Upload")}</span>
               </button>
             )}
           </header>
           {assignment.work.length === 0 ? (
-            <p className="assignment-empty">No work uploaded</p>
+            <p className="assignment-empty">{t("No work uploaded")}</p>
           ) : (
             <FileList
               files={assignment.work}
@@ -674,7 +685,7 @@ function TaskDetail({
 
       {assignment && (assignment.results ?? []).length > 0 && (
         <FileCard
-          title="RESULTS"
+          title={t("RESULTS")}
           files={assignment.results ?? []}
           busyId={downloadingId}
           profile={profile}
@@ -700,9 +711,9 @@ function TaskDetail({
       )}
 
       <div className="task-colour-row">
-        <span>Assignment colour</span>
+        <span>{t("Assignment colour")}</span>
         <ColourSwatches
-          label={`Colour for ${task.name}`}
+          label={t("Colour for {name}", { name: task.name })}
           value={profile.taskColours?.[String(task.id)] ?? ""}
           onPick={(colour) =>
             onProfileChange(withTaskColour(profile, task.id, colour))
@@ -718,7 +729,7 @@ function TaskDetail({
             onClick={() => setOverdueOverride(!locallyNotOverdue)}
           >
             <Icon name={locallyNotOverdue ? "refresh" : "check"} size={15} />
-            <span>{locallyNotOverdue ? "Restore overdue" : "Mark as not overdue"}</span>
+            <span>{locallyNotOverdue ? t("Restore overdue") : t("Mark as not overdue")}</span>
           </button>
         )}
         {className && (
@@ -728,7 +739,7 @@ function TaskDetail({
             onClick={mutedClass ? unmuteClass : muteClass}
           >
             <Icon name={mutedClass ? "refresh" : "warning"} size={15} />
-            <span>{mutedClass ? "Unmute class" : "Mute class"}</span>
+            <span>{mutedClass ? t("Unmute class") : t("Mute class")}</span>
           </button>
         )}
         <button
@@ -738,7 +749,7 @@ function TaskDetail({
           onClick={() => void openExternal(daymapUrl)}
         >
           <Icon name="external" size={15} />
-          <span>Open in Daymap</span>
+          <span>{t("Open in Daymap")}</span>
         </button>
       </div>
     </div>
@@ -761,26 +772,26 @@ function ResultCard({ result, graded }: { result: AssignmentResult; graded: bool
   return (
     <section className="detail-card assignment-result">
       <header className="file-card-head">
-        <h4>RESULT</h4>
+        <h4>{t("RESULT")}</h4>
         {grade && <span className="pill outline">{grade}</span>}
       </header>
       <div className="result-grid">
         <div className="result-stat">
-          <span>Mark</span>
+          <span>{t("Mark")}</span>
           <strong>
             {mark != null
               ? `${formatMark(mark)}${max != null ? ` / ${formatMark(max)}` : ""}`
               : (grade ?? (
-                  <span className="result-muted">Not released yet</span>
+                  <span className="result-muted">{t("Not released yet")}</span>
                 ))}
           </strong>
         </div>
         <div className="result-stat">
-          <span>Plagiarism check</span>
+          <span>{t("Plagiarism check")}</span>
           {similarity != null ? (
-            <strong>{similarity}% similar</strong>
+            <strong>{t("{value}% similar", { value: formatNumber(similarity) })}</strong>
           ) : (
-            <strong className="result-muted">Not reported</strong>
+            <strong className="result-muted">{t("Not reported")}</strong>
           )}
         </div>
       </div>
@@ -791,18 +802,21 @@ function ResultCard({ result, graded }: { result: AssignmentResult; graded: bool
           onClick={() => void openExternal(reportUrl)}
         >
           <Icon name="external" size={12} />
-          <span>Open similarity report</span>
+          <span>{t("Open similarity report")}</span>
         </button>
       )}
       {similarity != null && !reportUrl && (
-        <p className="result-note">Daymap didn't include a link to the full report.</p>
+        <p className="result-note">{t("Daymap didn't include a link to the full report.")}</p>
       )}
     </section>
   );
 }
 
 function formatMark(value: number): string {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  return formatNumber(value, {
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 1,
+    maximumFractionDigits: Number.isInteger(value) ? 0 : 1,
+  });
 }
 
 function FileCard({
@@ -855,7 +869,9 @@ function FileList({
               <small className="file-meta">{plainText(file.description)}</small>
             ) : file.modified ? (
               <small className="file-meta">
-                Modified {formatFullStamp(parseDaymapDate(file.modified))}
+                {t("Modified {when}", {
+                  when: formatFullStamp(parseDaymapDate(file.modified)),
+                })}
               </small>
             ) : null}
           </span>
@@ -865,7 +881,11 @@ function FileList({
             disabled={busyId === file.id}
             onClick={() => onAction(file)}
           >
-            {file.externalUrl ? "Open" : busyId === file.id ? "Saving…" : "Download"}
+            {file.externalUrl
+              ? t("Open")
+              : busyId === file.id
+                ? t("Saving…")
+                : t("Download")}
           </button>
         </div>
       ))}
@@ -979,7 +999,12 @@ function groupTasks(
     }
     return [...groups.entries()]
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([title, values]) => ({ id: `class:${title}`, title, tasks: values }));
+      .map(([title, values]) => ({
+        id: `class:${title}`,
+        title,
+        titleKey: title === "Other" ? "Other" : undefined,
+        tasks: values,
+      }));
   }
 
   if (filter === "completed") {
@@ -991,7 +1016,9 @@ function groupTasks(
               (parseDaymapDate(left.dueDate)?.getTime() ?? 0),
           )
         : sortTasks(tasks, sort);
-    return sorted.length ? [{ id: "done", title: "Completed", tasks: sorted }] : [];
+    return sorted.length
+      ? [{ id: "done", title: "Completed", titleKey: "Completed", tasks: sorted }]
+      : [];
   }
 
   const overdue: AssessmentTask[] = [];
@@ -1042,6 +1069,7 @@ function groupTasks(
     .map(([title, values]) => ({
       id: title,
       title,
+      titleKey: title,
       tasks: sortTasks(values, sort),
     }));
 }

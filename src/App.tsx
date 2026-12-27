@@ -18,6 +18,7 @@ import {
   type AccountsState,
 } from "./accounts";
 import { useUpdater } from "./updater";
+import { t, useLanguage } from "./i18n";
 import type {
   CanvasAccount,
   Dashboard,
@@ -32,6 +33,9 @@ const EMPTY_OVERDUE: OverdueSettings = { mutedClasses: [], notOverdueTaskIds: []
 const ACTIVE_PORTAL_KEY = "daymap.activePortal";
 
 export default function App() {
+  // Subscribe to the interface language so every page below re-renders when it
+  // changes.
+  useLanguage();
   const [booting, setBooting] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<DaymapUser | null>(null);
@@ -308,11 +312,11 @@ export default function App() {
     setSigningIn(true);
     setAuthError(null);
     setBootError(null);
-    setAuthStatus("Opening your school's Daymap sign-in…");
+    setAuthStatus(t("Opening your school's Daymap sign-in…"));
     try {
       await invoke("begin_sign_in", { school, guest });
       await invoke("open_auth_window");
-      setAuthStatus("Complete sign-in in the Daymap window.");
+      setAuthStatus(t("Complete sign-in in the Daymap window."));
     } catch (cause) {
       setAuthError(errorText(cause));
       setAuthStatus(null);
@@ -511,14 +515,14 @@ export default function App() {
       const school = id.includes(":") ? id.split(":")[0] : "";
       setSignInPrefill({
         daymapSchool: school && school !== "default" ? school : "",
-        name: entry?.name || "Daymap account",
+        name: entry?.name || t("Daymap account"),
       });
       setAdding("daymap");
     } else {
       const entry = accounts.canvas.accounts.find((item) => canvasKey(item) === id);
       setSignInPrefill({
         canvasInstance: entry?.instance ?? "",
-        name: entry?.name || "Canvas account",
+        name: entry?.name || t("Canvas account"),
       });
       setAdding("canvas");
     }
@@ -647,7 +651,7 @@ export default function App() {
           className="login-overlay"
           role="dialog"
           aria-modal="true"
-          aria-label={adding ? "Add an account" : "Update Canvas token"}
+          aria-label={adding ? t("Add an account") : t("Update Canvas token")}
         >
           <Login
             key={
@@ -701,7 +705,7 @@ function BootScreen() {
       </div>
       <div className="boot-copy">
         <strong>Daymap</strong>
-        <span>Checking your session…</span>
+        <span>{t("Checking your session…")}</span>
       </div>
       <span className="spinner" />
     </div>

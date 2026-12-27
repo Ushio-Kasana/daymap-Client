@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { errorText, fileNameFromPath, invoke, isTauri, listen, openExternal } from "../api";
+import { formatNumber, t } from "../i18n";
 import {
   absoluteDaymapUrl,
   addDays,
@@ -112,10 +113,16 @@ function LessonMeta({
   const teacher = teacherDisplayName(profile, lesson.teacherName);
   return (
     <>
-      {room && <span className="lesson-meta">Room: {room}</span>}
-      {teacher && <span className="lesson-meta">Teacher: {teacher}</span>}
+      {room && (
+        <span className="lesson-meta">{t("Room: {room}", { room })}</span>
+      )}
+      {teacher && (
+        <span className="lesson-meta">{t("Teacher: {teacher}", { teacher })}</span>
+      )}
       {lesson.substituteName?.trim() && (
-        <span className="lesson-meta lesson-substitute">SUB: {lesson.substituteName}</span>
+        <span className="lesson-meta lesson-substitute">
+          {t("SUB: {name}", { name: lesson.substituteName })}
+        </span>
       )}
     </>
   );
@@ -361,7 +368,7 @@ export function Timetable({
     if (!isTauri() || file.id == null || download) return;
     setDownloadError(null);
     try {
-      const destination = await saveDialog({ defaultPath: file.name, title: "Save file" });
+      const destination = await saveDialog({ defaultPath: file.name, title: t("Save file") });
       if (!destination) return;
       setDownload({
         fileId: file.id,
@@ -451,7 +458,7 @@ export function Timetable({
     <div className="timetable">
       <div className="day-strip">
         {view === "day" ? (
-          <div className="day-chips" role="group" aria-label="Choose day">
+          <div className="day-chips" role="group" aria-label={t("Choose day")}>
             {stripDays.map((date) => {
               const active = sameDay(date, day);
               const today = sameDay(date, new Date());
@@ -462,14 +469,14 @@ export function Timetable({
                   className={`day-chip ${active ? "active" : ""}`}
                   onClick={() => setDay(startOfDay(date))}
                 >
-                  <span>{today ? "TODAY" : formatWeekday(date).toUpperCase()}</span>
+                  <span>{today ? t("TODAY") : formatWeekday(date).toUpperCase()}</span>
                   <strong>{formatDayNumber(date)}</strong>
                 </button>
               );
             })}
           </div>
         ) : (
-          <div className="week-chips" role="group" aria-label="Choose week">
+          <div className="week-chips" role="group" aria-label={t("Choose week")}>
             {weekOptions.map((week) => {
               const active = sameDay(week[0], selectedWeek[0]);
               const current = sameDay(week[0], thisWeekStart);
@@ -480,7 +487,7 @@ export function Timetable({
                   className={`week-range-chip ${active ? "active" : ""}`}
                   onClick={() => setDay(startOfDay(week[0]))}
                 >
-                  <span>{current ? "THIS WEEK" : "WEEK OF"}</span>
+                  <span>{current ? t("THIS WEEK") : t("WEEK OF")}</span>
                   <strong>{weekRangeLabel(week)}</strong>
                 </button>
               );
@@ -492,8 +499,8 @@ export function Timetable({
             type="button"
             className="icon-button"
             onClick={() => shiftWeek(-1)}
-            aria-label="Previous week"
-            title="Previous week"
+            aria-label={t("Previous week")}
+            title={t("Previous week")}
           >
             <Icon name="left" size={15} />
           </button>
@@ -501,8 +508,8 @@ export function Timetable({
             type="button"
             className="icon-button"
             onClick={() => shiftWeek(1)}
-            aria-label="Next week"
-            title="Next week"
+            aria-label={t("Next week")}
+            title={t("Next week")}
           >
             <Icon name="right" size={15} />
           </button>
@@ -510,19 +517,19 @@ export function Timetable({
             type="button"
             className="icon-button"
             onClick={() => setColourEditorOpen(true)}
-            aria-label="Edit lesson colours"
-            title="Edit lesson colours"
+            aria-label={t("Edit lesson colours")}
+            title={t("Edit lesson colours")}
           >
             <Icon name="compose" size={15} />
           </button>
-          <div className="view-switch" role="group" aria-label="Timetable view">
+          <div className="view-switch" role="group" aria-label={t("Timetable view")}>
             <button
               type="button"
               className={view === "day" ? "active" : ""}
               aria-pressed={view === "day"}
               onClick={() => setView("day")}
             >
-              Day
+              {t("Day")}
             </button>
             <button
               type="button"
@@ -530,7 +537,7 @@ export function Timetable({
               aria-pressed={view === "week"}
               onClick={() => setView("week")}
             >
-              Week
+              {t("Week")}
             </button>
           </div>
           <button
@@ -539,7 +546,7 @@ export function Timetable({
             onClick={() => setDay(startOfDay(new Date()))}
           >
             <Icon name="refresh" size={14} />
-            <span>Today</span>
+            <span>{t("Today")}</span>
           </button>
         </div>
       </div>
@@ -551,7 +558,7 @@ export function Timetable({
           <Icon name="warning" size={14} />
           <span>{weekError}</span>
           <button type="button" className="link-button" onClick={retryWeek}>
-            Retry
+            {t("Retry")}
           </button>
         </div>
       )}
@@ -566,23 +573,27 @@ export function Timetable({
       {weekLoading && hasVisibleLessons && (
         <div className="timetable-loading-note" role="status" aria-live="polite">
           <span className="spinner" />
-          <span>Loading the full week of {weekRangeLabel(selectedWeek)}…</span>
+          <span>
+            {t("Loading the full week of {range}…", {
+              range: weekRangeLabel(selectedWeek),
+            })}
+          </span>
         </div>
       )}
 
       {showLoadError ? (
         <div className="timetable-empty" role="alert">
           <Icon name="warning" size={38} />
-          <strong>Couldn&apos;t load this week&apos;s timetable</strong>
+          <strong>{t("Couldn't load this week's timetable")}</strong>
           <span>{weekError}</span>
           <button type="button" className="secondary-button" onClick={retryWeek}>
-            Try again
+            {t("Try again")}
           </button>
         </div>
       ) : weekLoading && !hasVisibleLessons ? (
         <div className="timetable-empty" role="status" aria-live="polite">
           <span className="spinner large" />
-          <strong>Loading timetable</strong>
+          <strong>{t("Loading timetable")}</strong>
           <span>{weekRangeLabel(selectedWeek)}</span>
         </div>
       ) : view === "week" && narrow ? (
@@ -605,12 +616,12 @@ export function Timetable({
                     setView("day");
                   }}
                 >
-                  <span>{today ? "TODAY" : formatWeekday(date)}</span>
+                  <span>{today ? t("TODAY") : formatWeekday(date)}</span>
                   <strong>{formatDayNumber(date)}</strong>
                   <Icon name="right" size={13} />
                 </button>
                 {dayLessons.length === 0 ? (
-                  <span className="week-empty">No lessons</span>
+                  <span className="week-empty">{t("No lessons")}</span>
                 ) : (
                   <div className="week-lessons">
                     {dayLessons.map((lesson) => (
@@ -643,17 +654,19 @@ export function Timetable({
                 <button
                   type="button"
                   className="week-day-head"
-                  title={`Open ${formatWeekday(date)} ${formatDayNumber(date)}`}
+                  title={t("Open {name}", {
+                    name: `${formatWeekday(date)} ${formatDayNumber(date)}`,
+                  })}
                   onClick={() => {
                     setDay(startOfDay(date));
                     setView("day");
                   }}
                 >
-                  <span>{today ? "TODAY" : formatWeekday(date).toUpperCase()}</span>
+                  <span>{today ? t("TODAY") : formatWeekday(date).toUpperCase()}</span>
                   <strong>{formatDayNumber(date)}</strong>
                 </button>
                 {dayLessons.length === 0 ? (
-                  <span className="week-empty">No lessons</span>
+                  <span className="week-empty">{t("No lessons")}</span>
                 ) : (
                   <div className="week-lessons">
                     {dayLessons.map((lesson) => (
@@ -673,8 +686,8 @@ export function Timetable({
       ) : lessons.length === 0 ? (
         <div className="timetable-empty">
           <Icon name="calendar" size={38} />
-          <strong>Nothing scheduled</strong>
-          <span>No lessons or events for this day.</span>
+          <strong>{t("Nothing scheduled")}</strong>
+          <span>{t("No lessons or events for this day.")}</span>
         </div>
       ) : (
         <div className="lesson-list">
@@ -708,8 +721,8 @@ export function Timetable({
           >
             <div className="modal-head">
               <div>
-                <h2 id="download-done-title">Download complete</h2>
-                <p>{savedFile.name} was saved.</p>
+                <h2 id="download-done-title">{t("Download complete")}</h2>
+                <p>{t("{name} was saved.", { name: savedFile.name })}</p>
               </div>
             </div>
             <div className="modal-body">
@@ -723,21 +736,21 @@ export function Timetable({
                   className="secondary-button"
                   onClick={() => setSavedFile(null)}
                 >
-                  Close
+                  {t("Close")}
                 </button>
                 <button
                   type="button"
                   className="secondary-button"
                   onClick={() => openSaved("folder")}
                 >
-                  Show in folder
+                  {t("Show in folder")}
                 </button>
                 <button
                   type="button"
                   className="primary-button"
                   onClick={() => openSaved("file")}
                 >
-                  Open file
+                  {t("Open file")}
                 </button>
               </div>
             </div>
@@ -760,21 +773,21 @@ export function Timetable({
           >
             <div className="modal-head">
               <div>
-                <h2 id="lesson-colours-title">Lesson colours</h2>
-                <p>Choose the colour each class uses in the timetable.</p>
+                <h2 id="lesson-colours-title">{t("Lesson colours")}</h2>
+                <p>{t("Choose the colour each class uses in the timetable.")}</p>
               </div>
               <button
                 type="button"
                 className="icon-button"
                 onClick={() => setColourEditorOpen(false)}
-                aria-label="Close lesson colours"
+                aria-label={t("Close lesson colours")}
               >
                 <Icon name="close" size={17} />
               </button>
             </div>
             <div className="modal-body">
               {lessonClasses.length === 0 ? (
-                <p className="empty-copy">No classes are visible in this week.</p>
+                <p className="empty-copy">{t("No classes are visible in this week.")}</p>
               ) : (
                 <div className="sender-colour-list">
                   {lessonClasses.map((entry) => (
@@ -788,7 +801,7 @@ export function Timetable({
                         {entry.name}
                       </span>
                       <ColourSwatches
-                        label={`Colour for ${entry.name}`}
+                        label={t("Colour for {name}", { name: entry.name })}
                         value={profile.classColours?.[entry.key] ?? ""}
                         onPick={(colour) =>
                           onProfileChange(
@@ -802,13 +815,13 @@ export function Timetable({
               )}
             </div>
             <div className="modal-footer">
-              <span>Saved on this computer.</span>
+              <span>{t("Saved on this computer.")}</span>
               <button
                 type="button"
                 className="secondary-button"
                 onClick={() => setColourEditorOpen(false)}
               >
-                Done
+                {t("Done")}
               </button>
             </div>
           </div>
@@ -850,7 +863,7 @@ function WeekLesson({
         <button
           type="button"
           className="lesson-title-button compact"
-          title={`Open ${displayTitle}`}
+          title={t("Open {name}", { name: displayTitle })}
           onClick={() => onOpenClass?.({ eventId: lesson.id, className: title })}
         >
           {icon && <span className="class-icon">{icon}</span>}
@@ -921,7 +934,7 @@ function LessonRow({
             <button
               type="button"
               className="lesson-title-button"
-              title={`Open ${displayTitle}`}
+              title={t("Open {name}", { name: displayTitle })}
               onClick={() => onOpenClass?.({ eventId: lesson.id, className: title })}
             >
               {icon && <span className="class-icon">{icon}</span>}
@@ -962,7 +975,7 @@ function LessonRow({
                   key={file.id ?? file.name}
                   type="button"
                   className="link-chip"
-                  title={`Download ${file.name}`}
+                  title={t("Download {name}", { name: file.name })}
                   disabled={busy}
                   onClick={() => file.id != null && onDownload(file)}
                 >
@@ -975,7 +988,9 @@ function LessonRow({
                   <span>{file.name}</span>
                   {busy && (
                     <small>
-                      {download?.percent != null ? `${download.percent}%` : "Saving…"}
+                      {download?.percent != null
+                        ? `${formatNumber(download.percent)}%`
+                        : t("Saving…")}
                     </small>
                   )}
                 </button>
@@ -992,7 +1007,7 @@ function LessonRow({
                 className="link-chip"
                 onClick={() => {
                   const fileId = fileIdFromHref(link.href);
-                  if (fileId != null) onDownload({ id: fileId, name: link.title || "File" });
+                  if (fileId != null) onDownload({ id: fileId, name: link.title || t("File") });
                   else void openExternal(absoluteDaymapUrl(schoolCode, link.href));
                 }}
               >
@@ -1005,14 +1020,18 @@ function LessonRow({
         {activeDownload && (
           <div className="lesson-download" role="status" aria-live="polite">
             <span className="lesson-download-label">
-              Saving {activeDownload.name}
-              {activeDownload.percent != null ? ` · ${activeDownload.percent}%` : "…"}
+              {activeDownload.percent != null
+                ? t("Saving {name} · {percent}%", {
+                    name: activeDownload.name,
+                    percent: formatNumber(activeDownload.percent),
+                  })
+                : t("Saving {name}…", { name: activeDownload.name })}
             </span>
             {activeDownload.percent != null && (
               <div
                 className="update-progress"
                 role="progressbar"
-                aria-label="Download progress"
+                aria-label={t("Download progress")}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={activeDownload.percent}

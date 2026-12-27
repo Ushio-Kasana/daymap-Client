@@ -104,11 +104,14 @@ Android on a device.
 
 ## Ideas for later releases
 
-- [ ] **More interface languages.** Translate the interface into Chinese, Japanese, Hindi,
+- [x] **More interface languages.** Translate the interface into Chinese, Japanese, Hindi,
   Korean, Russian and German. Add a language picker in Appearance and on the setup screen,
   remember the choice per device, and format dates and numbers for each language. Start with
   the React pages, then include update notices and error messages so each language feels
-  complete.
+  complete. Built 2026-12-26: all React pages, the setup screen, Settings/Appearance, Canvas,
+  date and time labels, number formatting, update notices and frontend error/status messages
+  are translated, and the language is remembered on the device. Still in English: error
+  messages returned by the Rust backend.
 - [ ] **A browser (web) version, hosted or self-hosted (idea).** Run the same interface in a
   browser so a school laptop or Chromebook needs no install. There are two possible forms: a
   public hosted site, and an optional self-hosted copy that a school or user runs on their own
@@ -184,6 +187,20 @@ Android on a device.
 - [ ] **Canvas sign-in without a token.** Some universities disable student access tokens
   (Account → Settings hides **New Access Token**). For those, sign in through Canvas in the
   app's own window and keep that session, the way the Daymap sign-in already works.
+- [ ] **A guided Canvas sign-in and token setup (desktop first).** Keep manual token entry,
+  but offer a guided flow for users who do not know where the token is. Open the university's
+  Canvas site in an in-app browser window, built like the Daymap sign-in window, so the user
+  can sign in there. After login, automatically send them to
+  `https://<canvas-address>/profile/settings`, the page where **New Access Token** lives.
+  Overlay a short step-by-step guide that dims the page, highlights the right control
+  (Account → Settings → New Access Token → Generate Token), and explains each click, only on
+  the university's own Canvas host and never on a login or SSO page. If the page can be read,
+  offer a **Use this token** button that fills the token field (otherwise the user copies it
+  back by hand). Fall back to manual paste when the overlay cannot run, when a university
+  hides the token buttons (point to the "sign-in without a token" item), or when Google or
+  Microsoft SSO blocks embedded sign-in (open the system browser and guide the user back).
+  Phones cannot open a second app window, so the guide and token capture would need a
+  follow-up on mobile.
 - [ ] **A name for both portals.** The app, repository and docs are named after Daymap while it
   can now hold a Canvas account too. Renaming is deliberately separate work: the display name
   and repository are easy, but the bundle identifier decides the keychain entry, the data

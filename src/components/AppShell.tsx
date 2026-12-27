@@ -56,6 +56,7 @@ import {
   type NativeTabItem,
 } from "../nativeTabBar";
 import { useNarrowScreen } from "../useNarrowScreen";
+import { t, useLanguage } from "../i18n";
 import {
   installHint,
   isNewerVersion,
@@ -153,6 +154,7 @@ export function AppShell({
   onSignInAccount,
   onToggleBiometric,
 }: AppShellProps) {
+  const language = useLanguage();
   const [classTarget, setClassTarget] = useState<ClassTarget | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   // A summary card or a row on Overview names what it opens, so the target
@@ -582,7 +584,7 @@ export function AppShell({
     }
     const items: NativeTabItem[] = visibleNav.map((item) => ({
       id: item.id,
-      label: item.label,
+      label: t(item.label),
       symbol: nativeTabSymbol(item.id),
       badge: localProfile.showBadges
         ? item.id === "tasks"
@@ -594,7 +596,7 @@ export function AppShell({
     }));
     items.push({
       id: "settings",
-      label: "Settings",
+      label: t("Settings"),
       symbol: nativeTabSymbol("settings"),
       badge: 0,
     });
@@ -608,6 +610,7 @@ export function AppShell({
       else delete root.dataset.nativeTabbar;
     });
   }, [
+    language,
     narrow,
     overlayOpen,
     visibleNav,
@@ -661,14 +664,15 @@ export function AppShell({
   // screen: a reload, a first load, or the quiet cache filling itself.
   const activityLabel = refreshProgress
     ? refreshProgress.background
-      ? "Caching offline data"
+      ? t("Caching offline data")
       : refreshProgress.total > 0
-        ? `Refreshing ${Math.min(refreshProgress.done + 1, refreshProgress.total)} of ${refreshProgress.total}${
-            refreshProgress.label ? ` · ${refreshProgress.label}` : ""
-          }`
-        : "Refreshing…"
+        ? `${t("Refreshing {done} of {total}", {
+            done: Math.min(refreshProgress.done + 1, refreshProgress.total),
+            total: refreshProgress.total,
+          })}${refreshProgress.label ? ` · ${refreshProgress.label}` : ""}`
+        : t("Refreshing…")
     : loading && dashboard && !demo
-      ? "Refreshing…"
+      ? t("Refreshing…")
       : null;
 
   const avatarPhoto = avatarSource(localProfile, daymapPhoto);
@@ -709,11 +713,11 @@ export function AppShell({
             <strong title={accountName}>{accountName}</strong>
             <span title={schoolLabel(user)}>{schoolLabel(user)}</span>
           </div>
-          {demo && <span className="demo-pill">DEMO</span>}
-          {guest && <span className="demo-pill guest-pill">GUEST</span>}
+          {demo && <span className="demo-pill">{t("DEMO")}</span>}
+          {guest && <span className="demo-pill guest-pill">{t("GUEST")}</span>}
         </div>
 
-        <nav className="nav-list" aria-label="Main navigation">
+        <nav className="nav-list" aria-label={t("Main navigation")}>
           {visibleNav.map((item) => {
             const badge =
               item.id === "tasks" ? overdue : item.id === "messages" ? unread : 0;
@@ -723,12 +727,12 @@ export function AppShell({
                 type="button"
                 className={`nav-row ${section === item.id ? "active" : ""}`}
                 onClick={() => onSection(item.id)}
-                aria-label={item.label}
-                title={item.label}
+                aria-label={t(item.label)}
+                title={t(item.label)}
                 aria-current={section === item.id ? "page" : undefined}
               >
                 <Icon name={item.icon} size={19} />
-                <span>{item.label}</span>
+                <span>{t(item.label)}</span>
                 {localProfile.showBadges && badge > 0 && (
                   <b className={`badge ${item.id === "tasks" ? "red" : "blue"}`}>
                     {badge}
@@ -744,12 +748,12 @@ export function AppShell({
             type="button"
             className={`nav-row nav-appearance ${section === "appearance" ? "active" : ""}`}
             onClick={() => onSection("appearance")}
-            aria-label="Appearance"
-            title="Appearance"
+            aria-label={t("Appearance")}
+            title={t("Appearance")}
             aria-current={section === "appearance" ? "page" : undefined}
           >
             <Icon name="sparkles" size={19} />
-            <span>Appearance</span>
+            <span>{t("Appearance")}</span>
           </button>
           <button
             type="button"
@@ -757,8 +761,8 @@ export function AppShell({
               section === "settings" || (narrow && section === "appearance") ? "active" : ""
             }`}
             onClick={() => onSection("settings")}
-            aria-label="Settings"
-            title="Settings"
+            aria-label={t("Settings")}
+            title={t("Settings")}
             aria-current={
               section === "settings" || (narrow && section === "appearance")
                 ? "page"
@@ -766,7 +770,7 @@ export function AppShell({
             }
           >
             <Icon name="settings" size={19} />
-            <span>Settings</span>
+            <span>{t("Settings")}</span>
           </button>
         </div>
 
@@ -776,9 +780,11 @@ export function AppShell({
           <div className="update-copy">
             <span>
               {demo
-                ? "Preview mode"
+                ? t("Preview mode")
                 : dashboard?.offline
-                  ? `Offline · saved ${updatedLabel(dashboard.fetchedAt)}`
+                  ? t("Offline · saved {time}", {
+                      time: updatedLabel(dashboard.fetchedAt),
+                    })
                   : updatedLabel(dashboard?.fetchedAt)}
             </span>
             {error && !demo && <small title={error}>{error}</small>}
@@ -786,8 +792,8 @@ export function AppShell({
           <button
             type="button"
             className="icon-button sidebar-collapse-button"
-            title={localProfile.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-label={localProfile.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={localProfile.sidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
+            aria-label={localProfile.sidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
             onClick={() =>
               changeLocalProfile({
                 ...localProfile,
@@ -800,8 +806,8 @@ export function AppShell({
                       <button
               type="button"
               className="icon-button"
-              title="Refresh"
-              aria-label="Refresh dashboard"
+              title={t("Refresh")}
+              aria-label={t("Refresh dashboard")}
               onClick={reload}
               disabled={loading || demo}
             >
@@ -816,29 +822,29 @@ export function AppShell({
             onClick={onSwitchPortal}
           >
             <Icon name="book" size={15} />
-            <span>Switch to Canvas</span>
+            <span>{t("Switch to Canvas")}</span>
           </button>
         )}
 
         <button type="button" className="signout-button" onClick={onSignOut}>
           <Icon name={demo ? "sparkles" : "logout"} size={15} />
-          <span>{demo ? "Exit preview" : guest ? "Sign out of guest" : "Sign out"}</span>
+          <span>{demo ? t("Exit preview") : guest ? t("Sign out of guest") : t("Sign out")}</span>
         </button>
       </aside>
 
       <div className="workspace">
         <header className="topbar" data-section={section}>
-          <h1>{TITLES[section]}</h1>
+          <h1>{t(TITLES[section])}</h1>
           <div className="topbar-actions">
-            {demo && <span className="sample-pill">SAMPLE DATA</span>}
-            {loading && <span className="spinner" title="Refreshing" />}
+            {demo && <span className="sample-pill">{t("SAMPLE DATA")}</span>}
+            {loading && <span className="spinner" title={t("Refreshing")} />}
             {!demo && !guest && (
               <button
                 type="button"
                 className="profile-switch-button"
                 onClick={() => setSwitcherOpen(true)}
-                title="Switch profile"
-                aria-label="Switch profile"
+                title={t("Switch profile")}
+                aria-label={t("Switch profile")}
               >
                 <span
                   className="avatar profile-switch-avatar"
@@ -854,7 +860,7 @@ export function AppShell({
                     localInitials(user, localProfile)
                   )}
                 </span>
-                <span>Switch profile</span>
+                <span>{t("Switch profile")}</span>
                 <Icon name="swap" size={14} />
               </button>
             )}
@@ -863,8 +869,8 @@ export function AppShell({
               className="icon-button"
               onClick={reload}
               disabled={loading || demo}
-              title="Refresh"
-              aria-label="Refresh"
+              title={t("Refresh")}
+              aria-label={t("Refresh")}
             >
               <Icon name="refresh" size={17} />
             </button>
@@ -872,8 +878,8 @@ export function AppShell({
               type="button"
               className="icon-button"
               onClick={onOpenDaymap}
-              title="Open Daymap in your browser"
-              aria-label="Open Daymap in your browser"
+              title={t("Open Daymap in your browser")}
+              aria-label={t("Open Daymap in your browser")}
             >
               <Icon name="external" size={17} />
             </button>
@@ -896,8 +902,11 @@ export function AppShell({
             <span className="spinner" />
             <span>
               {refreshProgress.total > 0
-                ? `Refreshing ${Math.min(refreshProgress.done + 1, refreshProgress.total)} of ${refreshProgress.total}`
-                : "Refreshing…"}
+                ? t("Refreshing {done} of {total}", {
+                    done: Math.min(refreshProgress.done + 1, refreshProgress.total),
+                    total: refreshProgress.total,
+                  })
+                : t("Refreshing…")}
               {refreshProgress.label ? ` · ${refreshProgress.label}` : ""}
             </span>
           </div>
@@ -907,7 +916,7 @@ export function AppShell({
           <div className="obtaining-bar" role="status" aria-live="polite">
             <span className="spinner" />
             <span>
-              {narrow ? "Refreshing…" : "Obtaining the latest from Daymap…"}
+              {narrow ? t("Refreshing…") : t("Obtaining the latest from Daymap…")}
             </span>
           </div>
         )}
@@ -948,7 +957,7 @@ export function AppShell({
               <Icon name="warning" size={16} />
               <span>{error}</span>
               <button type="button" className="link-button" onClick={reload}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           )}
@@ -967,14 +976,14 @@ export function AppShell({
               headerActions={
                 narrow ? (
                   <div className="phone-header-actions">
-                    {demo && <span className="sample-pill">SAMPLE DATA</span>}
+                    {demo && <span className="sample-pill">{t("SAMPLE DATA")}</span>}
                     {!demo && !guest ? (
                       <button
                         type="button"
                         className="phone-profile-button"
                         onClick={() => setSwitcherOpen(true)}
-                        title="Switch profile"
-                        aria-label="Switch profile"
+                        title={t("Switch profile")}
+                        aria-label={t("Switch profile")}
                       >
                         <span
                           className="avatar phone-avatar"
@@ -1125,20 +1134,21 @@ function UpdateKeychainNotice({ updater }: { updater: UpdaterController }) {
       >
         <div className="modal-head">
           <div>
-            <h2 id="keychain-notice-title">Before you update</h2>
-            <p>macOS may ask for your login keychain password after Daymap restarts.</p>
+            <h2 id="keychain-notice-title">{t("Before you update")}</h2>
+            <p>{t("macOS may ask for your login keychain password after Daymap restarts.")}</p>
           </div>
         </div>
         <div className="modal-body update-keychain-body">
           <p>
-            macOS uses this prompt to let Daymap read your saved session from the keychain.
-            It is not asking for your Daymap password.
+            {t("macOS uses this prompt to let Daymap read your saved session from the keychain. It is not asking for your Daymap password.")}
           </p>
           <p>
-            When it appears, choose <strong>Always Allow</strong> — not <strong>Allow</strong>.
-            That lets Daymap restore your saved session after the update.
+            <PlaceholderText
+              text={t("When it appears, choose {always} — not {allow}. That lets Daymap restore your saved session after the update.")}
+              values={{ always: t("Always Allow"), allow: t("Allow") }}
+            />
           </p>
-          <p className="muted">You may need your Mac login password to confirm.</p>
+          <p className="muted">{t("You may need your Mac login password to confirm.")}</p>
         </div>
         <div className="modal-footer">
           <span />
@@ -1148,14 +1158,14 @@ function UpdateKeychainNotice({ updater }: { updater: UpdaterController }) {
               className="secondary-button"
               onClick={updater.cancelKeychainNotice}
             >
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="button"
               className="primary-button update-install-button"
               onClick={() => void updater.confirmDownload()}
             >
-              Continue to download
+              {t("Continue to download")}
             </button>
           </div>
         </div>
@@ -1182,14 +1192,15 @@ function UpdateVisitNotice({ updater }: { updater: UpdaterController }) {
       >
         <div className="modal-head">
           <div>
-            <h2 id="update-visit-title">Daymap {update.version} is available</h2>
-            <p>A newer build can be downloaded from the Daymap releases page.</p>
+            <h2 id="update-visit-title">
+              {t("Daymap {version} is available", { version: update.version })}
+            </h2>
+            <p>{t("A newer build can be downloaded from the Daymap releases page.")}</p>
           </div>
         </div>
         <div className="modal-body update-keychain-body">
           <p>
-            Daymap can&apos;t install updates on this device itself. Open the release page in
-            your browser to get the new build?
+            {t("Daymap can't install updates on this device itself. Open the release page in your browser to get the new build?")}
           </p>
           {updater.error && (
             <p className="settings-update-error" role="alert">
@@ -1205,14 +1216,14 @@ function UpdateVisitNotice({ updater }: { updater: UpdaterController }) {
               className="secondary-button"
               onClick={() => updater.cancelVisitNotice()}
             >
-              Not now
+              {t("Not now")}
             </button>
             <button
               type="button"
               className="primary-button update-install-button"
               onClick={() => void updater.openDownloadPage()}
             >
-              Open release page
+              {t("Open release page")}
             </button>
           </div>
         </div>
@@ -1228,11 +1239,11 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
   const active = updater.downloading || updater.opening;
   const percent = updater.progress?.percent ?? null;
   const actionLabel = updater.opening
-    ? "Opening installer…"
+    ? t("Opening installer…")
     : updater.downloading
       ? percent === null
-        ? "Downloading…"
-        : `Downloading ${percent}%`
+        ? t("Downloading…")
+        : t("Downloading {percent}%", { percent })
       : update.downloadLabel;
   const help = installHint(updater.platform, Boolean(update.downloadName));
 
@@ -1242,19 +1253,19 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
         <Icon name="download" size={16} />
       </span>
       <div className="update-banner-copy">
-        <strong>Daymap {update.version} is available</strong>
+        <strong>{t("Daymap {version} is available", { version: update.version })}</strong>
         {updater.error ? (
           <span className="update-banner-error">{updater.error}</span>
         ) : (
           <>
             <span>
               {updater.opening
-                ? "Opening the installer and quitting Daymap."
+                ? t("Opening the installer and quitting Daymap.")
                 : updater.downloading
-                  ? "Downloading the installer to your Downloads folder."
+                  ? t("Downloading the installer to your Downloads folder.")
                   : updater.mobile
-                    ? "Open the release page to get the newest build."
-                    : "Download the installer here."}
+                    ? t("Open the release page to get the newest build.")
+                    : t("Download the installer here.")}
             </span>
             <span className="update-banner-help">{help}</span>
           </>
@@ -1263,7 +1274,7 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
           <div
             className="update-progress"
             role="progressbar"
-            aria-label="Update download progress"
+            aria-label={t("Update download progress")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent}
@@ -1286,8 +1297,8 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
           className="icon-button"
           onClick={updater.dismiss}
           disabled={active}
-          aria-label="Dismiss update"
-          title="Dismiss update"
+          aria-label={t("Dismiss update")}
+          title={t("Dismiss update")}
         >
           <Icon name="close" size={15} />
         </button>
@@ -1296,12 +1307,34 @@ function UpdateBanner({ updater }: { updater: UpdaterController }) {
   );
 }
 
+/// Fills `{name}` placeholders with bold pieces, so each language keeps its
+/// own word order around the names of macOS buttons.
+function PlaceholderText({
+  text,
+  values,
+}: {
+  text: string;
+  values: Record<string, string>;
+}) {
+  return (
+    <>
+      {text.split(/(\{\w+\})/g).map((part, index) => {
+        const name = /^\{(\w+)\}$/.exec(part)?.[1];
+        if (name && values[name] !== undefined) {
+          return <strong key={index}>{values[name]}</strong>;
+        }
+        return part;
+      })}
+    </>
+  );
+}
+
 function LoadingPanel() {
   return (
     <div className="loading-panel">
       <span className="spinner large" />
-      <strong>Loading your Daymap…</strong>
-      <span>Tasks, lessons, messages and notices are on their way.</span>
+      <strong>{t("Loading your Daymap…")}</strong>
+      <span>{t("Tasks, lessons, messages and notices are on their way.")}</span>
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { canvasKey, type AccountsState } from "../accounts";
 import { errorText } from "../api";
 import { Icon } from "../icons";
+import { t, useLanguage } from "../i18n";
 
 type Portal = "daymap" | "canvas";
 
@@ -49,6 +50,7 @@ export function ProfileSwitcher({
 }: ProfileSwitcherProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const language = useLanguage();
   const groups = useMemo(
     () => [
       {
@@ -68,13 +70,16 @@ export function ProfileSwitcher({
         rows: accounts.canvas.accounts.map<SwitcherRow>((entry) => ({
           key: canvasKey(entry),
           name: entry.name,
-          detail: `${entry.instance} · ID ${entry.userId}`,
+          detail: t("{instance} · ID {id}", {
+            instance: entry.instance,
+            id: entry.userId,
+          }),
           active: canvasKey(entry) === accounts.canvas.active,
           needsSignIn: entry.needsSignIn === true,
         })),
       },
     ],
-    [accounts],
+    [accounts, language],
   );
 
   const switchTo = async (key: string, action: () => Promise<void> | void) => {
@@ -101,26 +106,26 @@ export function ProfileSwitcher({
         className="modal-card confirm-modal profile-switcher"
         role="dialog"
         aria-modal="true"
-        aria-label="Switch profile"
+        aria-label={t("Switch profile")}
       >
         <div className="modal-head">
           <div>
-            <h2>Switch profile</h2>
-            <p>Choose a saved account, or move between Daymap and Canvas.</p>
+            <h2>{t("Switch profile")}</h2>
+            <p>{t("Choose a saved account, or move between Daymap and Canvas.")}</p>
           </div>
           <button
             type="button"
             className="icon-button"
             onClick={onClose}
             disabled={busy !== null}
-            aria-label="Close"
-            title="Close"
+            aria-label={t("Close")}
+            title={t("Close")}
           >
             <Icon name="close" size={16} />
           </button>
         </div>
         <div className="modal-body profile-switcher-body">
-          <div className="profile-portal-row" role="group" aria-label="Portal">
+          <div className="profile-portal-row" role="group" aria-label={t("Portal")}>
             {(["daymap", "canvas"] as Portal[]).map((option) => {
               const current = option === portal;
               const label = option === "daymap" ? "Daymap" : "Canvas";
@@ -134,10 +139,10 @@ export function ProfileSwitcher({
                   aria-pressed={current}
                   title={
                     current
-                      ? `${label} is on screen`
+                      ? t("{portal} is on screen", { portal: label })
                       : canOpen
-                        ? `Switch to ${label}`
-                        : `No open ${label} account`
+                        ? t("Switch to {portal}", { portal: label })
+                        : t("No open {portal} account", { portal: label })
                   }
                   onClick={() => {
                     if (current || !onSwitchPortal) return;
@@ -156,7 +161,9 @@ export function ProfileSwitcher({
             <div className="profile-group" key={group.portal}>
               <div className="profile-group-title">{group.label}</div>
               {group.rows.length === 0 ? (
-                <p className="profile-empty">No saved {group.label} accounts.</p>
+                <p className="profile-empty">
+                  {t("No saved {portal} accounts.", { portal: group.label })}
+                </p>
               ) : (
                 group.rows.map((row) => {
                   const shown = row.active && group.portal === portal;
@@ -197,16 +204,16 @@ export function ProfileSwitcher({
                         <strong>{row.name}</strong>
                         <span>
                           {row.detail || group.label}
-                          {row.needsSignIn ? " · Sign in needed" : ""}
+                          {row.needsSignIn ? ` · ${t("Sign in needed")}` : ""}
                         </span>
                       </span>
                       {shown ? (
-                        <span className="pill signed-in">OPEN</span>
+                        <span className="pill signed-in">{t("OPEN")}</span>
                       ) : working ? (
                         <span className="spinner" />
                       ) : (
                         <span className="profile-row-action">
-                          {row.needsSignIn ? "Sign in" : otherActive ? "Open" : "Switch"}
+                          {row.needsSignIn ? t("Sign in") : otherActive ? t("Open") : t("Switch")}
                         </span>
                       )}
                     </button>
@@ -223,7 +230,7 @@ export function ProfileSwitcher({
                 }}
               >
                 <Icon name="plus" size={13} />
-                <span>Add {group.label} account</span>
+                <span>{t("Add {portal} account", { portal: group.label })}</span>
               </button>
             </div>
           ))}

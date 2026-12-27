@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import packageInfo from "../package.json";
 import { errorText, invoke, isTauri, listen, openExternal } from "./api";
+import { t, useLanguage } from "./i18n";
 
 const RELEASE_API =
   "https://api.github.com/repos/Ushio-Kasana/daymap-Client/releases/latest";
@@ -190,11 +191,13 @@ function pickInstaller(
 }
 
 function downloadLabel(asset: GitHubAsset | undefined): string {
-  if (isMobilePlatform(currentPlatform())) return "Open download page";
-  if (!asset) return "Open release";
+  if (isMobilePlatform(currentPlatform())) return t("Open download page");
+  if (!asset) return t("Open release");
   const dot = asset.name.lastIndexOf(".");
   const extension = dot >= 0 ? asset.name.slice(dot).toLowerCase() : "";
-  return extension ? `Download ${extension}` : "Download installer";
+  return extension
+    ? t("Download {extension}", { extension })
+    : t("Download installer");
 }
 
 export function installHint(
@@ -202,23 +205,35 @@ export function installHint(
   hasInstaller = true,
 ): string {
   if (isMobilePlatform(platform)) {
-    return "Open the release page in your browser, then install the new build the same way you installed this one.";
+    return t("Open the release page in your browser, then install the new build the same way you installed this one.");
   }
 
   if (!hasInstaller) {
-    return "No matching installer was found. Open the release page and choose the file for your computer.";
+    return t("No matching installer was found. Open the release page and choose the file for your computer.");
   }
 
   switch (platform) {
     case "macos":
-      return "Daymap opens the DMG and quits. If macOS asks for access to Downloads, choose Allow. Drag Daymap into Applications, replace the old copy, then reopen it.";
+      return t("Daymap opens the DMG and quits. If macOS asks for access to Downloads, choose Allow. Drag Daymap into Applications, replace the old copy, then reopen it.");
     case "windows":
-      return "Daymap opens the installer and quits. Follow the setup prompts to replace the old version.";
+      return t("Daymap opens the installer and quits. Follow the setup prompts to replace the old version.");
     case "linux":
-      return "Daymap opens the package and quits. Install it with your package manager, then reopen Daymap.";
+      return t("Daymap opens the package and quits. Install it with your package manager, then reopen Daymap.");
     default:
-      return "Open the installer, complete the installation, then reopen Daymap.";
+      return t("Open the installer, complete the installation, then reopen Daymap.");
   }
+}
+
+/// The action label for an update, rebuilt on every render so it follows a
+/// language change instead of keeping the language it was fetched in.
+function actionLabelFor(update: AvailableUpdate): string {
+  if (isMobilePlatform(update.platform)) return t("Open release page");
+  if (!update.downloadName) return t("Open release");
+  const dot = update.downloadName.lastIndexOf(".");
+  const extension = dot >= 0 ? update.downloadName.slice(dot).toLowerCase() : "";
+  return extension
+    ? t("Download {extension}", { extension })
+    : t("Download installer");
 }
 
 function updateFromRelease(
@@ -245,7 +260,7 @@ function updateFromRelease(
     date: release.published_at,
     releaseUrl,
     downloadUrl: installer?.browser_download_url || releaseUrl,
-    downloadLabel: mobile ? "Open release page" : downloadLabel(installer),
+    downloadLabel: mobile ? t("Open release page") : downloadLabel(installer),
     downloadName: mobile ? undefined : installer?.name,
     downloadDigest: mobile ? null : installer?.digest ?? null,
     platform,
@@ -253,6 +268,7 @@ function updateFromRelease(
 }
 
 export function useUpdater(): UpdaterController {
+  useLanguage();
   const [currentVersion, setCurrentVersion] = useState(packageInfo.version);
   const [hostArch, setHostArch] = useState<UpdateArch>("other");
   const [archReady, setArchReady] = useState(!isTauri());
@@ -322,20 +338,20 @@ export function useUpdater(): UpdaterController {
         });
 
         if (response.status === 404) {
-          throw new Error("No published GitHub release was found.");
+          throw new Error(t("No published GitHub release was found."));
         }
         if (response.status === 403) {
-          throw new Error("GitHub rate limit reached. Try again later.");
+          throw new Error(t("GitHub rate limit reached. Try again later."));
         }
         if (!response.ok) {
-          throw new Error(`GitHub returned ${response.status}.`);
+          throw new Error(t("GitHub returned {status}.", { status: response.status }));
         }
 
         const release = (await response.json()) as GitHubRelease;
         const update = updateFromRelease(release, hostArch);
 
         if (!update) {
-          throw new Error("GitHub did not return a release version.");
+          throw new Error(t("GitHub did not return a release version."));
         }
 
         setAvailable(
@@ -468,6 +484,10 @@ export function useUpdater(): UpdaterController {
     setDismissed(true);
   }, []);
 
+  const localizedAvailable = available
+    ? { ...available, downloadLabel: actionLabelFor(available) }
+    : null;
+
   return {
     currentVersion,
     platform,
@@ -476,7 +496,7 @@ export function useUpdater(): UpdaterController {
     downloading,
     opening,
     progress,
-    available,
+    available: localizedAvailable,
     error,
     dismissed,
     manualCheck,

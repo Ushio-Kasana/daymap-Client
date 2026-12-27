@@ -7,6 +7,7 @@ import {
 } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { errorText, fileNameFromPath, invoke } from "../api";
+import { formatNumber, t } from "../i18n";
 import {
   formatDueLabel,
   formatShortDate,
@@ -125,7 +126,7 @@ export function ClassPanel({
               <p>
                 {[overview?.code, overview?.subject]
                   .filter((value) => Boolean(value && value.trim()))
-                  .join(" · ") || "Class overview"}
+                  .join(" · ") || t("Class overview")}
               </p>
             </div>
           </div>
@@ -136,8 +137,8 @@ export function ClassPanel({
             type="button"
             className="icon-button"
             onClick={onClose}
-            aria-label="Close class"
-            title="Close"
+            aria-label={t("Close class")}
+            title={t("Close")}
           >
             <Icon name="close" size={15} />
           </button>
@@ -147,7 +148,7 @@ export function ClassPanel({
           {loading && !overview && (
             <div className="class-loading" role="status" aria-live="polite">
               <span className="spinner" />
-              <span>Obtaining the class from Daymap…</span>
+              <span>{t("Obtaining the class from Daymap…")}</span>
             </div>
           )}
 
@@ -156,7 +157,7 @@ export function ClassPanel({
               <Icon name="warning" size={14} />
               <span>{error}</span>
               <button type="button" className="link-button" onClick={() => void load(true)}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           )}
@@ -164,25 +165,25 @@ export function ClassPanel({
           {overview && (
             <>
               <div className="class-facts">
-                <ClassFact label="Class code" value={overview.code} />
-                <ClassFact label="Subject" value={overview.subject} />
-                <ClassFact label="Teacher" value={overview.teachers} />
-                <ClassFact label="Room" value={overview.room} />
+                <ClassFact label={t("Class code")} value={overview.code} />
+                <ClassFact label={t("Subject")} value={overview.subject} />
+                <ClassFact label={t("Teacher")} value={overview.teachers} />
+                <ClassFact label={t("Room")} value={overview.room} />
               </div>
 
               {overview.offline && (
                 <p className="class-offline">
                   <Icon name="warning" size={12} />
-                  <span>Offline · {updatedLabel(overview.fetchedAt)}</span>
+                  <span>{t("Offline · {time}", { time: updatedLabel(overview.fetchedAt) })}</span>
                 </p>
               )}
 
               <ClassNotes notes={overview.notes} files={overview.files} profile={profile} />
 
               <section className="class-section">
-                <h4>TASKS</h4>
+                <h4>{t("TASKS")}</h4>
                 {classTasks.length === 0 ? (
-                  <p className="class-empty">No assessment tasks for this class.</p>
+                  <p className="class-empty">{t("No assessment tasks for this class.")}</p>
                 ) : (
                   <div className="class-task-list">
                     {classTasks.map((task) => (
@@ -191,7 +192,9 @@ export function ClassPanel({
                           <strong>{task.name}</strong>
                           <small>
                             {task.type ? `${task.type} · ` : ""}
-                            Due {formatDueLabel(parseDaymapDate(task.dueDate))}
+                            {t("Due {when}", {
+                              when: formatDueLabel(parseDaymapDate(task.dueDate)),
+                            })}
                           </small>
                         </span>
                         <span
@@ -217,13 +220,22 @@ export function ClassPanel({
 function AttendanceStat({ attendance }: { attendance: ClassAttendance }) {
   const percentage = attendance.percentage ?? 0;
   const tint = percentage >= 90 ? "#219c66" : percentage >= 75 ? "#eb8c21" : "#d94047";
-  const detail = [`${attendance.attended} of ${attendance.marked} lessons attended`];
-  if (attendance.absent > 0) detail.push(`${attendance.absent} absent`);
-  if (attendance.excused > 0) detail.push(`${attendance.excused} excused`);
+  const detail = [
+    t("{attended} of {marked} lessons attended", {
+      attended: formatNumber(attendance.attended),
+      marked: formatNumber(attendance.marked),
+    }),
+  ];
+  if (attendance.absent > 0) {
+    detail.push(t("{count} absent", { count: formatNumber(attendance.absent) }));
+  }
+  if (attendance.excused > 0) {
+    detail.push(t("{count} excused", { count: formatNumber(attendance.excused) }));
+  }
   return (
     <div className="class-attendance" title={detail.join(" · ")}>
-      <strong style={{ color: tint }}>{percentage}%</strong>
-      <small>attendance</small>
+      <strong style={{ color: tint }}>{formatNumber(percentage)}%</strong>
+      <small>{t("attendance")}</small>
     </div>
   );
 }
@@ -256,7 +268,7 @@ function ClassNotes({
       const html = await invoke<string>("load_class_note", { noteId: note.noteId });
       setBodies((current) => ({
         ...current,
-        [note.noteId]: stripHtml(html, 4000) || "This class note is empty.",
+        [note.noteId]: stripHtml(html, 4000) || t("This class note is empty."),
       }));
     } catch (cause) {
       requested.current.delete(note.noteId);
@@ -308,7 +320,7 @@ function ClassNotes({
           </span>
           {lessonFiles.length > 0 && (
             <span className="class-note-files-count">
-              {lessonFiles.length} file{lessonFiles.length === 1 ? "" : "s"}
+              {t("{count} files", { count: lessonFiles.length })}
             </span>
           )}
           <Icon name={expanded ? "left" : "right"} size={14} />
@@ -319,7 +331,7 @@ function ClassNotes({
               {busyId === note.noteId ? (
                 <span className="class-note-loading">
                   <span className="spinner" />
-                  Loading note…
+                  {t("Loading note…")}
                 </span>
               ) : errors[note.noteId] ? (
                 <span className="danger-text">{errors[note.noteId]}</span>
@@ -350,10 +362,10 @@ function ClassNotes({
 
   return (
     <section className="class-section">
-      <h4>CLASS NOTES</h4>
+      <h4>{t("CLASS NOTES")}</h4>
       {!latest && otherCount === 0 && (
         <p className="class-empty">
-          No class notes or files for this class in the last few weeks.
+          {t("No class notes or files for this class in the last few weeks.")}
         </p>
       )}
       {latest && noteCard(latest)}
@@ -365,8 +377,10 @@ function ClassNotes({
           aria-expanded={showOther}
         >
           {showOther
-            ? "Hide other notes and files"
-            : `Other notes and files (${otherCount})`}
+            ? t("Hide other notes and files")
+            : t("Other notes and files ({count})", {
+                count: formatNumber(otherCount),
+              })}
         </button>
       )}
       {(showOther || !latest) && (
@@ -376,7 +390,7 @@ function ClassNotes({
           )}
           {otherFiles.length > 0 && (
             <div className="class-other-files">
-              <span className="class-file-label">OTHER FILES</span>
+              <span className="class-file-label">{t("OTHER FILES")}</span>
               <ClassFileList files={otherFiles} profile={profile} />
             </div>
           )}
@@ -402,7 +416,7 @@ function ClassFileList({
     setError(null);
     setSaved(null);
     try {
-      const destination = await saveDialog({ defaultPath: file.name, title: "Save file" });
+      const destination = await saveDialog({ defaultPath: file.name, title: t("Save file") });
       if (!destination) return;
       setDownloading(file.id);
       const saved = await invoke<string>("download_assignment_file", {
@@ -451,7 +465,7 @@ function ClassFileList({
                   onClick={() => void download(file)}
                   disabled={busy}
                 >
-                  {busy ? "Saving…" : "Download"}
+                  {busy ? t("Saving…") : t("Download")}
                 </button>
               ) : file.externalUrl ? (
                 <button
@@ -461,14 +475,18 @@ function ClassFileList({
                     void invoke("open_external", { url: file.externalUrl ?? "" })
                   }
                 >
-                  Open
+                  {t("Open")}
                 </button>
               ) : null}
             </div>
           );
         })}
       </div>
-      {saved && <p className="class-file-note">Saved {saved}</p>}
+      {saved && (
+        <p className="class-file-note">
+          {t("Saved {name}", { name: saved })}
+        </p>
+      )}
       {error && <p className="class-file-note danger-text">{error}</p>}
     </>
   );

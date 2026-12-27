@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PROFILE_COLOURS } from "../localProfile";
+import { t } from "../i18n";
 
 /// The fixed colour palette used for avatars and message senders, a custom
 /// colour picker, and a "no colour" option that returns an empty string.
@@ -33,7 +34,7 @@ export function ColourSwatches({
           style={value ? { background: value } : undefined}
           aria-hidden="true"
         />
-        <span>Colour</span>
+        <span>{t("Colour")}</span>
         <span aria-hidden="true">▾</span>
       </button>
       <div className="colour-swatch-grid" role="group" aria-label={label}>
@@ -47,14 +48,14 @@ export function ColourSwatches({
               onPick(colour);
               setOpen(false);
             }}
-            aria-label={`Colour ${colour}`}
+            aria-label={t("Colour {colour}", { colour })}
             aria-pressed={value === colour}
           />
         ))}
         <label
           className={`colour-swatch custom ${custom ? "active" : ""}`}
           style={custom ? { background: value } : undefined}
-          title="Custom colour"
+          title={t("Custom colour")}
         >
           <input
             type="color"
@@ -63,7 +64,7 @@ export function ColourSwatches({
               onPick(event.target.value);
               setOpen(false);
             }}
-            aria-label={`Custom colour for ${label}`}
+            aria-label={t("Custom colour for {name}", { name: label })}
           />
         </label>
         <button
@@ -73,8 +74,8 @@ export function ColourSwatches({
             onPick("");
             setOpen(false);
           }}
-          aria-label="No colour"
-          title="No colour"
+          aria-label={t("No colour")}
+          title={t("No colour")}
           aria-pressed={!value}
         />
       </div>

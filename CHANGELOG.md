@@ -6,6 +6,24 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- **Seven interface languages.** The interface can now be shown in English, Simplified Chinese,
+  Japanese, Hindi, Korean, Russian or German. The language picker is at the top of Appearance
+  and on the setup screen, and the choice is kept on the device for both portals. All React
+  pages are translated — Daymap, Canvas, the setup screen, Appearance, Settings, the profile
+  switcher, error/status messages and update labels — and dates, times and numbers use the
+  chosen language's formats. Text that comes from Daymap, Canvas or the Rust backend stays as
+  returned.
+- **Screenshot guides in every language.** `docs/languages/` has a page for each interface
+  language showing the same invented sample data from the browser preview: Overview, Tasks,
+  Messages, Notices, Timetable (day and week), Settings, the setup screen, the Canvas preview,
+  the Appearance cards and all ten colour themes. The README screenshots and colour-theme
+  gallery were recaptured with the same data, and now include the setup screen, Canvas, and the
+  Appearance backgrounds, interface and colour settings.
+
 ## [0.2.4] - 2026-12-25
 
 ### Added
@@ -830,7 +848,8 @@ changes.
 - Assignment details now read the portal's task payload, so resources and the
   upload control are populated correctly.
 
-[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/Ushio-Kasana/daymap-Client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.3.0
 [0.2.4]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.4
 [0.2.3]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.3
 [0.2.2]: https://github.com/Ushio-Kasana/daymap-Client/releases/tag/v0.2.2

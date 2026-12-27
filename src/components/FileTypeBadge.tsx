@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "../api";
+import { t } from "../i18n";
 import {
   fileExtension,
   fileTypeFor,
@@ -30,7 +31,12 @@ export function FileTypePill({
         background: `${type.colour}1f`,
         borderColor: `${type.colour}52`,
       }}
-      title={title ?? (type.extension ? `${type.extension.toUpperCase()} file` : "File type unknown")}
+      title={
+        title ??
+        (type.extension
+          ? t("{ext} file", { ext: type.extension.toUpperCase() })
+          : t("File type unknown"))
+      }
     >
       {type.label}
     </span>

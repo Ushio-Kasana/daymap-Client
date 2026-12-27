@@ -30,6 +30,7 @@ import {
   createCanvasPreviewThread,
 } from "../canvasDemo";
 import { stripHtml } from "../dates";
+import { formatDateTime, formatNumber, t } from "../i18n";
 import {
   THEME_OPTIONS,
   activeGradient,
@@ -120,13 +121,19 @@ const TITLES: Record<CanvasPage, string> = {
 };
 
 
-const DAY = new Intl.DateTimeFormat(undefined, {
-  weekday: "short",
-  day: "numeric",
-  month: "short",
-});
-const TIME = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-const WEEKDAY = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+// Dates and times follow the interface language, so they are formatted at
+// call time instead of through formatters fixed at module load.
+function formatDayShort(date: Date): string {
+  return formatDateTime(date, { weekday: "short", day: "numeric", month: "short" });
+}
+
+function formatClock(date: Date): string {
+  return formatDateTime(date, { hour: "numeric", minute: "2-digit" });
+}
+
+function formatWeekdayShort(date: Date): string {
+  return formatDateTime(date, { weekday: "short" });
+}
 
 function parseWhen(value?: string | null): Date | null {
   if (!value) return null;
@@ -164,41 +171,42 @@ function relative(value?: string | null): string {
   const days = Math.round(
     (startOfDay(date).getTime() - startOfDay(new Date()).getTime()) / 86_400_000,
   );
-  if (days === 0) return TIME.format(date);
-  if (days === -1) return "Yesterday";
-  if (days === 1) return "Tomorrow";
-  if (days > 1 && days < 7) return DAY.format(date);
-  return DAY.format(date);
+  if (days === 0) return formatClock(date);
+  if (days === -1) return t("Yesterday");
+  if (days === 1) return t("Tomorrow");
+  return formatDayShort(date);
 }
 
 function dueLabel(value?: string | null): string {
   const due = parseWhen(value);
-  if (!due) return "No due date";
+  if (!due) return t("No due date");
   const days = Math.round(
     (startOfDay(due).getTime() - startOfDay(new Date()).getTime()) / 86_400_000,
   );
-  if (days === 0) return `Due today, ${TIME.format(due)}`;
-  if (days === 1) return `Due tomorrow, ${TIME.format(due)}`;
-  return `Due ${DAY.format(due)}`;
+  if (days === 0) return t("Due today, {time}", { time: formatClock(due) });
+  if (days === 1) return t("Due tomorrow, {time}", { time: formatClock(due) });
+  return t("Due {date}", { date: formatDayShort(due) });
 }
 
 function dueShort(value?: string | null): string {
   const due = parseWhen(value);
-  if (!due) return "No due date";
+  if (!due) return t("No due date");
   const days = Math.round(
     (startOfDay(due).getTime() - startOfDay(new Date()).getTime()) / 86_400_000,
   );
-  if (days === 0) return "Today";
-  if (days === 1) return "Tomorrow";
-  if (days === -1) return "Yesterday";
-  return DAY.format(due);
+  if (days === 0) return t("Today");
+  if (days === 1) return t("Tomorrow");
+  if (days === -1) return t("Yesterday");
+  return formatDayShort(due);
 }
 
 function stampLabel(value?: string | null): string {
   const date = parseWhen(value);
   if (!date) return "";
-  if (sameDay(date, new Date())) return `Today, ${TIME.format(date)}`;
-  return `${DAY.format(date)}, ${TIME.format(date)}`;
+  if (sameDay(date, new Date())) {
+    return t("Today, {time}", { time: formatClock(date) });
+  }
+  return t("{date}, {time}", { date: formatDayShort(date), time: formatClock(date) });
 }
 
 function initials(name: string): string {
@@ -231,11 +239,11 @@ function dueWithin(task: CanvasTask, days: number): boolean {
 }
 
 function taskStatusLabel(task: CanvasTask): string {
-  if (task.graded) return "Graded";
-  if (task.missing) return "Missing — Canvas has no submission";
-  if (isOverdue(task)) return "Overdue — not submitted";
-  if (task.submitted) return "Submitted";
-  return "Work has not been received";
+  if (task.graded) return t("Graded");
+  if (task.missing) return t("Missing — Canvas has no submission");
+  if (isOverdue(task)) return t("Overdue — not submitted");
+  if (task.submitted) return t("Submitted");
+  return t("Work has not been received");
 }
 
 /// Canvas tasks carry a due date rather than a lesson, so the list groups them
@@ -268,9 +276,11 @@ const DUE_BUCKETS = [
 /// rather than repeating the heading.
 function dueInList(task: CanvasTask): string {
   const due = parseWhen(task.dueAt);
-  if (!due) return "No date";
+  if (!due) return t("No date");
   const bucket = dueBucket(task);
-  return bucket === "Today" || bucket === "Tomorrow" ? TIME.format(due) : dueShort(task.dueAt);
+  return bucket === "Today" || bucket === "Tomorrow"
+    ? formatClock(due)
+    : dueShort(task.dueAt);
 }
 
 function taskStatusTint(task: CanvasTask): string {
@@ -281,37 +291,42 @@ function taskStatusTint(task: CanvasTask): string {
 
 function submissionLabel(task: CanvasTask): string {
   const names: Record<string, string> = {
-    online_upload: "File upload",
-    online_text_entry: "Text entry",
-    online_url: "Website URL",
-    online_quiz: "Canvas quiz",
-    media_recording: "Media recording",
-    student_annotation: "Annotation",
-    none: "Nothing to hand in",
+    online_upload: t("File upload"),
+    online_text_entry: t("Text entry"),
+    online_url: t("Website URL"),
+    online_quiz: t("Canvas quiz"),
+    media_recording: t("Media recording"),
+    student_annotation: t("Annotation"),
+    none: t("Nothing to hand in"),
   };
   const labels = task.submissionTypes.map((type) => names[type] ?? type.replace(/_/g, " "));
-  return labels.length === 0 ? "Nothing to hand in" : labels.join(", ");
+  return labels.length === 0 ? t("Nothing to hand in") : labels.join(", ");
 }
 
 function fileSizeLabel(size: number): string {
-  if (size >= 1_048_576) return `${(size / 1_048_576).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(size / 1024))} KB`;
+  if (size >= 1_048_576) {
+    return `${formatNumber(size / 1_048_576, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })} MB`;
+  }
+  return `${formatNumber(Math.max(1, Math.round(size / 1024)))} KB`;
 }
 
 /// Canvas reports a full MIME type; a short kind reads better in a list.
 function fileKindLabel(file: CanvasFile): string {
   const type = file.contentType ?? "";
-  if (type.startsWith("image/")) return "Image";
-  if (type.startsWith("video/")) return "Video";
-  if (type.startsWith("audio/")) return "Audio";
-  if (type === "application/pdf") return "PDF";
-  if (type === "text/csv") return "CSV spreadsheet";
-  if (type.includes("wordprocessingml")) return "Word document";
-  if (type.includes("spreadsheetml")) return "Excel spreadsheet";
-  if (type.includes("presentationml")) return "PowerPoint slides";
-  if (type.startsWith("text/")) return "Text file";
+  if (type.startsWith("image/")) return t("Image");
+  if (type.startsWith("video/")) return t("Video");
+  if (type.startsWith("audio/")) return t("Audio");
+  if (type === "application/pdf") return t("PDF");
+  if (type === "text/csv") return t("CSV spreadsheet");
+  if (type.includes("wordprocessingml")) return t("Word document");
+  if (type.includes("spreadsheetml")) return t("Excel spreadsheet");
+  if (type.includes("presentationml")) return t("PowerPoint slides");
+  if (type.startsWith("text/")) return t("Text file");
   const extension = file.name.split(".").pop();
-  return extension ? extension.toUpperCase() : "File";
+  return extension ? extension.toUpperCase() : t("File");
 }
 
 function CanvasDetailRow({
@@ -333,8 +348,8 @@ function CanvasDetailRow({
 
 function scoreLabel(task: CanvasTask): string | null {
   if (task.score == null) return null;
-  if (task.points == null) return `${task.score}`;
-  return `${task.score} / ${task.points}`;
+  if (task.points == null) return formatNumber(task.score);
+  return `${formatNumber(task.score)} / ${formatNumber(task.points)}`;
 }
 
 export function CanvasApp({
@@ -817,14 +832,14 @@ export function CanvasApp({
 
   const headerActions: ReactNode = (
     <div className="phone-header-actions">
-      {preview && <span className="sample-pill">SAMPLE DATA</span>}
+      {preview && <span className="sample-pill">{t("SAMPLE DATA")}</span>}
       {!preview && !guest ? (
         <button
           type="button"
           className="phone-profile-button"
           onClick={() => setSwitcherOpen(true)}
-          title="Switch profile"
-          aria-label="Switch profile"
+          title={t("Switch profile")}
+          aria-label={t("Switch profile")}
         >
           <span
             className="avatar phone-avatar"
@@ -885,30 +900,33 @@ export function CanvasApp({
           </div>
           <div className="account-copy">
             <strong title={displayName}>{displayName}</strong>
-            <span title={instance}>{preview ? "Sample data" : `Canvas · ${instance}`}</span>
+            <span title={instance}>{preview ? t("Sample data") : `Canvas · ${instance}`}</span>
           </div>
-          {preview && <span className="demo-pill">PREVIEW</span>}
-          {guest && <span className="demo-pill guest-pill">GUEST</span>}
+          {preview && <span className="demo-pill">{t("PREVIEW")}</span>}
+          {guest && <span className="demo-pill guest-pill">{t("GUEST")}</span>}
         </div>
 
-        <nav className="nav-list" aria-label="Canvas navigation">
+        <nav className="nav-list" aria-label={t("Canvas navigation")}>
           {nav.map((item) => {
             const badge =
               item.id === "tasks" ? overdue : item.id === "messages" ? unread : 0;
+            const label = t(item.label);
             return (
               <button
                 key={item.id}
                 type="button"
                 className={`nav-row ${section === item.id ? "active" : ""}`}
                 onClick={() => switchSection(item.id)}
-                aria-label={item.label}
-                title={item.label}
+                aria-label={label}
+                title={label}
                 aria-current={section === item.id ? "page" : undefined}
               >
                 <Icon name={item.icon} size={19} />
-                <span>{item.label}</span>
+                <span>{label}</span>
                 {profile.showBadges && badge > 0 && (
-                  <b className={`badge ${item.id === "tasks" ? "red" : "blue"}`}>{badge}</b>
+                  <b className={`badge ${item.id === "tasks" ? "red" : "blue"}`}>
+                    {formatNumber(badge)}
+                  </b>
                 )}
               </button>
             );
@@ -920,12 +938,12 @@ export function CanvasApp({
             type="button"
             className={`nav-row nav-appearance ${section === "appearance" ? "active" : ""}`}
             onClick={() => switchSection("appearance")}
-            aria-label="Appearance"
-            title="Appearance"
+            aria-label={t("Appearance")}
+            title={t("Appearance")}
             aria-current={section === "appearance" ? "page" : undefined}
           >
             <Icon name="sparkles" size={19} />
-            <span>Appearance</span>
+            <span>{t("Appearance")}</span>
           </button>
           <button
             type="button"
@@ -933,8 +951,8 @@ export function CanvasApp({
               section === "settings" || (narrow && section === "appearance") ? "active" : ""
             }`}
             onClick={() => switchSection("settings")}
-            aria-label="Settings"
-            title="Settings"
+            aria-label={t("Settings")}
+            title={t("Settings")}
             aria-current={
               section === "settings" || (narrow && section === "appearance")
                 ? "page"
@@ -942,17 +960,17 @@ export function CanvasApp({
             }
           >
             <Icon name="settings" size={19} />
-            <span>Settings</span>
+            <span>{t("Settings")}</span>
           </button>
           <button
             type="button"
             className="nav-row canvas-account-row"
             onClick={() => setAccountOpen(true)}
-            aria-label="Canvas account"
-            title="Canvas account"
+            aria-label={t("Canvas account")}
+            title={t("Canvas account")}
           >
             <Icon name="user" size={19} />
-            <span>Account</span>
+            <span>{t("Account")}</span>
           </button>
         </div>
 
@@ -962,22 +980,22 @@ export function CanvasApp({
           <div className="update-copy">
             <span>
               {preview
-                ? "Preview data · nothing is sent"
+                ? t("Preview data · nothing is sent")
                 : dashboard?.offline
-                  ? `Offline · saved ${stampLabel(dashboard.fetchedAt)}`
+                  ? t("Offline · saved {when}", { when: stampLabel(dashboard.fetchedAt) })
                   : dashboard?.partial
-                    ? "Some courses couldn't be read"
+                    ? t("Some courses couldn't be read")
                     : dashboard
-                      ? `Updated ${stampLabel(dashboard.fetchedAt)}`
-                      : "Connecting to Canvas…"}
+                      ? t("Updated {when}", { when: stampLabel(dashboard.fetchedAt) })
+                      : t("Connecting to Canvas…")}
             </span>
             {error && <small title={error}>{error}</small>}
           </div>
           <button
             type="button"
             className="icon-button sidebar-collapse-button"
-            title={profile.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-label={profile.sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={profile.sidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
+            aria-label={profile.sidebarCollapsed ? t("Expand sidebar") : t("Collapse sidebar")}
             onClick={() =>
               changeProfile({
                 ...profile,
@@ -990,8 +1008,8 @@ export function CanvasApp({
           <button
             type="button"
             className="icon-button"
-            title="Refresh Canvas"
-            aria-label="Refresh Canvas"
+            title={t("Refresh Canvas")}
+            aria-label={t("Refresh Canvas")}
             onClick={() => void load(true)}
             disabled={loading}
           >
@@ -1006,7 +1024,7 @@ export function CanvasApp({
             onClick={onSwitchPortal}
           >
             <Icon name="book" size={15} />
-            <span>Switch to Daymap</span>
+            <span>{t("Switch to Daymap")}</span>
           </button>
         )}
 
@@ -1016,23 +1034,29 @@ export function CanvasApp({
           onClick={preview ? onPreviewToggle : onSignOut}
         >
           <Icon name={preview ? "sparkles" : "logout"} size={15} />
-          <span>{preview ? "Leave preview" : guest ? "Sign out of guest" : "Sign out of Canvas"}</span>
+          <span>
+            {preview
+              ? t("Leave preview")
+              : guest
+                ? t("Sign out of guest")
+                : t("Sign out of Canvas")}
+          </span>
         </button>
       </aside>
 
       <div className="workspace">
         <header className="topbar" data-section={section}>
-          <h1>{TITLES[section]}</h1>
+          <h1>{t(TITLES[section])}</h1>
           <div className="topbar-actions">
-            {preview && <span className="sample-pill">SAMPLE DATA</span>}
-            {loading && <span className="spinner" title="Loading Canvas" />}
+            {preview && <span className="sample-pill">{t("SAMPLE DATA")}</span>}
+            {loading && <span className="spinner" title={t("Loading Canvas")} />}
             {!preview && !guest && (
               <button
                 type="button"
                 className="profile-switch-button"
                 onClick={() => setSwitcherOpen(true)}
-                title="Switch profile"
-                aria-label="Switch profile"
+                title={t("Switch profile")}
+                aria-label={t("Switch profile")}
               >
                 <span
                   className="avatar profile-switch-avatar"
@@ -1044,7 +1068,7 @@ export function CanvasApp({
                     initials(displayName)
                   )}
                 </span>
-                <span>Switch profile</span>
+                <span>{t("Switch profile")}</span>
                 <Icon name="swap" size={14} />
               </button>
             )}
@@ -1066,11 +1090,11 @@ export function CanvasApp({
                   className="link-button"
                   onClick={() => onUpdateCanvasToken(instance)}
                 >
-                  Update token
+                  {t("Update token")}
                 </button>
               )}
               <button type="button" className="link-button" onClick={() => void load()}>
-                Retry
+                {t("Retry")}
               </button>
             </div>
           )}
@@ -1079,7 +1103,9 @@ export function CanvasApp({
             <div className="canvas-offline-note" role="status">
               <Icon name="info" size={14} />
               <span>
-                Offline — showing saved Canvas data from {stampLabel(dashboard.fetchedAt)}.
+                {t("Offline — showing saved Canvas data from {when}.", {
+                  when: stampLabel(dashboard.fetchedAt),
+                })}
               </span>
             </div>
           )}
@@ -1164,7 +1190,7 @@ export function CanvasApp({
             error ? (
               <div className="empty-state canvas-error" role="alert">
                 <Icon name="warning" size={38} />
-                <strong>Couldn&apos;t load Canvas</strong>
+                <strong>{t("Couldn't load Canvas")}</strong>
                 <span>{error}</span>
                 <div className="canvas-error-actions">
                   {tokenRejected && onUpdateCanvasToken && (
@@ -1174,20 +1200,20 @@ export function CanvasApp({
                       onClick={() => onUpdateCanvasToken(instance)}
                     >
                       <Icon name="refresh" size={15} />
-                      <span>Update token</span>
+                      <span>{t("Update token")}</span>
                     </button>
                   )}
                   <button type="button" className="secondary-button" onClick={() => void load()}>
                     <Icon name="refresh" size={15} />
-                    <span>Try again</span>
+                    <span>{t("Try again")}</span>
                   </button>
                 </div>
               </div>
             ) : (
               <div className="loading-panel">
                 <span className="spinner large" />
-                <strong>Loading your Canvas…</strong>
-                <span>Courses, tasks, messages and notices are on their way.</span>
+                <strong>{t("Loading your Canvas…")}</strong>
+                <span>{t("Courses, tasks, messages and notices are on their way.")}</span>
               </div>
             )
           ) : section === "overview" ? (
@@ -1258,19 +1284,19 @@ export function CanvasApp({
             className="modal-card confirm-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Canvas account"
+            aria-label={t("Canvas account")}
           >
             <div className="modal-head">
               <div>
                 <h2>{displayName}</h2>
-                <p>{preview ? "Sample data" : `Canvas · ${instance}`}</p>
+                <p>{preview ? t("Sample data") : `Canvas · ${instance}`}</p>
               </div>
               <button
                 type="button"
                 className="icon-button"
                 onClick={() => setAccountOpen(false)}
-                aria-label="Close"
-                title="Close"
+                aria-label={t("Close")}
+                title={t("Close")}
               >
                 <Icon name="close" size={16} />
               </button>
@@ -1286,7 +1312,7 @@ export function CanvasApp({
                   }}
                 >
                   <Icon name="refresh" size={15} />
-                  <span>Update Canvas token</span>
+                  <span>{t("Update Canvas token")}</span>
                 </button>
               )}
               <button
@@ -1298,7 +1324,7 @@ export function CanvasApp({
                 }}
               >
                 <Icon name="refresh" size={15} />
-                <span>Refresh Canvas</span>
+                <span>{t("Refresh Canvas")}</span>
               </button>
               {onSwitchPortal && (
                 <button
@@ -1310,7 +1336,7 @@ export function CanvasApp({
                   }}
                 >
                   <Icon name="book" size={15} />
-                  <span>Switch to Daymap</span>
+                  <span>{t("Switch to Daymap")}</span>
                 </button>
               )}
               <button
@@ -1323,7 +1349,13 @@ export function CanvasApp({
                 }}
               >
                 <Icon name={preview ? "sparkles" : "logout"} size={15} />
-                <span>{preview ? "Leave preview" : guest ? "Sign out of guest" : "Sign out of Canvas"}</span>
+                <span>
+                  {preview
+                    ? t("Leave preview")
+                    : guest
+                      ? t("Sign out of guest")
+                      : t("Sign out of Canvas")}
+                </span>
               </button>
             </div>
           </div>
@@ -1367,11 +1399,11 @@ function Overview({
   const now = new Date();
   const greeting =
     now.getHours() < 12
-      ? "Good morning"
+      ? t("Good morning")
       : now.getHours() < 18
-        ? "Good afternoon"
-        : "Good evening";
-  const firstName = (profile.displayName.trim() || dashboard.account.name || "there").split(/\s+/)[0];
+        ? t("Good afternoon")
+        : t("Good evening");
+  const firstName = (profile.displayName.trim() || dashboard.account.name || t("there")).split(/\s+/)[0];
   const stats = profile.overviewStats;
   // Overdue work has its own card and its own red count, so it is not listed
   // again under Up next.
@@ -1391,7 +1423,7 @@ function Overview({
             {greeting}, {firstName}
           </h2>
           <p>
-            {now.toLocaleDateString(undefined, {
+            {formatDateTime(now, {
               weekday: "long",
               day: "numeric",
               month: "long",
@@ -1409,9 +1441,9 @@ function Overview({
         >
           {stats.includes("dueSoon") && (
             <StatCard
-              title="Due soon"
+              title={t("Due soon")}
               value={soon.length}
-              detail="next 7 days"
+              detail={t("next 7 days")}
               icon="clock"
               tint="#2e66de"
               onClick={() => onOpenTasks("upcoming")}
@@ -1419,9 +1451,9 @@ function Overview({
           )}
           {stats.includes("overdue") && (
             <StatCard
-              title="Overdue"
+              title={t("Overdue")}
               value={overdue.length}
-              detail="need attention"
+              detail={t("need attention")}
               icon="warning"
               tint="#d94047"
               onClick={() => onOpenTasks("overdue")}
@@ -1429,9 +1461,9 @@ function Overview({
           )}
           {stats.includes("unread") && (
             <StatCard
-              title="Unread"
+              title={t("Unread")}
               value={unread.length}
-              detail="messages"
+              detail={t("messages")}
               icon="messages"
               tint="#eb8c21"
               onClick={() => onSection("messages")}
@@ -1439,9 +1471,9 @@ function Overview({
           )}
           {stats.includes("notices") && (
             <StatCard
-              title="Notices"
+              title={t("Notices")}
               value={dashboard.announcements.length}
-              detail="announcements"
+              detail={t("announcements")}
               icon="notices"
               tint="#7b55d9"
               onClick={() => onSection("notices")}
@@ -1453,14 +1485,14 @@ function Overview({
       <div className="overview-columns">
         <section className="card">
           <div className="card-heading">
-            <h3>Up next</h3>
+            <h3>{t("Up next")}</h3>
             <button type="button" className="card-action" onClick={() => onSection("tasks")}>
-              View all
+              {t("View all")}
               <Icon name="right" size={12} />
             </button>
           </div>
           {upcoming.length === 0 ? (
-            <p className="empty-copy">Nothing due. Enjoy the break.</p>
+            <p className="empty-copy">{t("Nothing due. Enjoy the break.")}</p>
           ) : (
             <div className="compact-list">
               {upcoming.slice(0, 4).map((task) => (
@@ -1490,14 +1522,14 @@ function Overview({
 
         <section className="card">
           <div className="card-heading">
-            <h3>Today</h3>
+            <h3>{t("Today")}</h3>
             {hasEvents && (
               <button
                 type="button"
                 className="card-action"
                 onClick={() => onSection("timetable")}
               >
-                Timetable
+                {t("Timetable")}
                 <Icon name="right" size={12} />
               </button>
             )}
@@ -1505,8 +1537,8 @@ function Overview({
           {today.length === 0 ? (
             <p className="empty-copy">
               {hasEvents
-                ? "Nothing on your Canvas calendar today."
-                : "Canvas has no scheduled events for this account."}
+                ? t("Nothing on your Canvas calendar today.")
+                : t("Canvas has no scheduled events for this account.")}
             </p>
           ) : (
             <div className="lesson-compact-list">
@@ -1521,10 +1553,10 @@ function Overview({
                   </div>
                   <span className="lesson-time-line">
                     {parseWhen(event.startAt)
-                      ? TIME.format(parseWhen(event.startAt) as Date)
-                      : "All day"}
+                      ? formatClock(parseWhen(event.startAt) as Date)
+                      : t("All day")}
                     {event.endAt
-                      ? ` – ${TIME.format(parseWhen(event.endAt) as Date)}`
+                      ? ` – ${formatClock(parseWhen(event.endAt) as Date)}`
                       : ""}
                     {event.location ? ` · ${event.location}` : ""}
                   </span>
@@ -1537,14 +1569,14 @@ function Overview({
 
       <section className="card">
         <div className="card-heading">
-          <h3>Latest messages</h3>
+          <h3>{t("Latest messages")}</h3>
           <button type="button" className="card-action" onClick={() => onSection("messages")}>
-            Inbox
+            {t("Inbox")}
             <Icon name="right" size={12} />
           </button>
         </div>
         {dashboard.conversations.length === 0 ? (
-          <p className="empty-copy">No Canvas conversations yet.</p>
+          <p className="empty-copy">{t("No Canvas conversations yet.")}</p>
         ) : (
                       <div className="message-list">
               {dashboard.conversations.slice(0, 3).map((conversation) => (
@@ -1565,7 +1597,7 @@ function Overview({
                       <span>{relative(conversation.updatedAt)}</span>
                     </div>
                     <strong title={conversation.subject}>{conversation.subject}</strong>
-                    <p>{conversation.preview || "No preview available."}</p>
+                    <p>{conversation.preview || t("No preview available.")}</p>
                   </div>
                 </button>
               ))}
@@ -1575,14 +1607,14 @@ function Overview({
 
       <section className="card">
         <div className="card-heading">
-          <h3>Courses</h3>
+          <h3>{t("Courses")}</h3>
           <button type="button" className="card-action" onClick={() => onSection("courses")}>
-            Open
+            {t("Open")}
             <Icon name="right" size={12} />
           </button>
         </div>
         {dashboard.courses.length === 0 ? (
-          <p className="empty-copy">No active courses on this Canvas account.</p>
+          <p className="empty-copy">{t("No active courses on this Canvas account.")}</p>
         ) : (
           <div className="canvas-course-strip">
             {dashboard.courses.map((course) => (
@@ -1632,7 +1664,7 @@ function StatCard({
       <span className="stat-icon" style={{ color: tint, background: `${tint}1c` }}>
         <Icon name={icon} size={20} />
       </span>
-      <strong>{value}</strong>
+      <strong>{formatNumber(value)}</strong>
       <span className="stat-title">{title}</span>
       <small>{detail}</small>
     </button>
@@ -1640,9 +1672,9 @@ function StatCard({
 }
 
 function TaskStatus({ task }: { task: CanvasTask }) {
-  if (task.graded) return <small className="canvas-status done">Graded</small>;
-  if (task.missing) return <small className="danger-text">Missing</small>;
-  if (isOverdue(task)) return <small className="danger-text">Overdue</small>;
+  if (task.graded) return <small className="canvas-status done">{t("Graded")}</small>;
+  if (task.missing) return <small className="danger-text">{t("Missing")}</small>;
+  if (isOverdue(task)) return <small className="danger-text">{t("Overdue")}</small>;
   if (task.submitted)
     return (
       <span className="completed-mark">
@@ -1845,7 +1877,7 @@ function Tasks({
     // upload that can never be sent.
     if (preview) {
       setActionError(null);
-      setNotice("Preview only — no file was sent to Canvas.");
+      setNotice(t("Preview only — no file was sent to Canvas."));
       return;
     }
     const chosen = await openDialog({ multiple: false, directory: false });
@@ -1859,7 +1891,7 @@ function Tasks({
         assignmentId: task.id,
         path: chosen,
       });
-      setNotice("Uploaded. Canvas has your file.");
+      setNotice(t("Uploaded. Canvas has your file."));
       onReload();
     } catch (cause) {
       setActionError(errorText(cause));
@@ -1876,8 +1908,8 @@ function Tasks({
       setActionError(null);
       setNotice(
         kind === "text"
-          ? "Preview only — the answer was not submitted."
-          : "Preview only — the link was not submitted.",
+          ? t("Preview only — the answer was not submitted.")
+          : t("Preview only — the link was not submitted."),
       );
       return;
     }
@@ -1893,7 +1925,7 @@ function Tasks({
       });
       setEntry("");
       setLink("");
-      setNotice(kind === "text" ? "Answer submitted." : "Link submitted.");
+      setNotice(kind === "text" ? t("Answer submitted.") : t("Link submitted."));
       onReload();
     } catch (cause) {
       setActionError(errorText(cause));
@@ -1905,11 +1937,11 @@ function Tasks({
   const downloadTaskFile = async (file: CanvasFile) => {
     if (preview) {
       setDetailFileError(null);
-      setDetailFileSaved("Preview only — no file was downloaded.");
+      setDetailFileSaved(t("Preview only — no file was downloaded."));
       return;
     }
     if (!file.url) {
-      setDetailFileError("Canvas did not give a download link for that file.");
+      setDetailFileError(t("Canvas did not give a download link for that file."));
       return;
     }
     const destination = await saveDialog({ defaultPath: file.name });
@@ -1934,7 +1966,7 @@ function Tasks({
         <div className="task-controls">
           {narrow && (
             <div className="phone-title-row">
-              <h2 className="phone-page-title">Tasks</h2>
+              <h2 className="phone-page-title">{t("Tasks")}</h2>
               <button
                 type="button"
                 className="phone-search-toggle"
@@ -1946,7 +1978,7 @@ function Tasks({
                     setSearchOpen(true);
                   }
                 }}
-                aria-label={searchOpen ? "Close search" : "Search tasks"}
+                aria-label={searchOpen ? t("Close search") : t("Search tasks")}
                 aria-expanded={searchOpen}
               >
                 <Icon name={searchOpen ? "close" : "search"} size={16} />
@@ -1955,7 +1987,7 @@ function Tasks({
           )}
           <div className="canvas-course-filter">
             <label className="canvas-course-field">
-              <span>Course</span>
+              <span>{t("Course")}</span>
               <select
                 className="task-select canvas-course-select"
                 value={courseFilter}
@@ -1963,14 +1995,18 @@ function Tasks({
                   setCourseFilter(event.target.value);
                   setSelected(null);
                 }}
-                aria-label="Filter tasks by course"
+                aria-label={t("Filter tasks by course")}
               >
-                <option value="all">All courses · {overallStats.percent}%</option>
+                <option value="all">
+                  {t("All courses · {percent}%", {
+                    percent: formatNumber(overallStats.percent),
+                  })}
+                </option>
                 {dashboard.courses.map((course) => (
                   <option key={course.id} value={course.id}>
                     {course.code ? `${course.code} — ` : ""}
                     {courseName(profile, course.name, course.code)} ·{" "}
-                    {courseStats.get(course.id)?.percent ?? 0}%
+                    {formatNumber(courseStats.get(course.id)?.percent ?? 0)}%
                   </option>
                 ))}
               </select>
@@ -1983,14 +2019,18 @@ function Tasks({
                 />
               </span>
               <small>
-                {activeStats.done} of {activeStats.total} handed in · {activeStats.percent}%
+                {t("{done} of {total} handed in · {percent}%", {
+                  done: formatNumber(activeStats.done),
+                  total: formatNumber(activeStats.total),
+                  percent: formatNumber(activeStats.percent),
+                })}
               </small>
             </div>
           </div>
           <div
             className="segmented"
             role="tablist"
-            aria-label="Task filter"
+            aria-label={t("Task filter")}
             style={{ "--segments": FILTERS.length } as CSSProperties}
           >
             <span
@@ -2020,7 +2060,7 @@ function Tasks({
                   }
                 }}
               >
-                {item.label}
+                {t(item.label)}
               </button>
             ))}
           </div>
@@ -2030,8 +2070,8 @@ function Tasks({
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search tasks or courses"
-                aria-label="Search tasks"
+                placeholder={t("Search tasks or courses")}
+                aria-label={t("Search tasks")}
                 autoFocus={narrow && searchOpen}
               />
               {query && (
@@ -2039,7 +2079,7 @@ function Tasks({
                   type="button"
                   className="clear-search"
                   onClick={() => setQuery("")}
-                  aria-label="Clear search"
+                  aria-label={t("Clear search")}
                 >
                   <Icon name="close" size={13} />
                 </button>
@@ -2048,7 +2088,7 @@ function Tasks({
           )}
           <div className="task-view-row">
             <label className="task-view-field">
-              <span>Sort</span>
+              <span>{t("Sort")}</span>
               <select
                 className="task-select"
                 value={sort}
@@ -2059,17 +2099,17 @@ function Tasks({
                     onProfileChange({ ...profile, taskSort: next });
                   }
                 }}
-                aria-label="Sort tasks"
+                aria-label={t("Sort tasks")}
               >
                 {SORTS.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.label}
+                    {t(item.label)}
                   </option>
                 ))}
               </select>
             </label>
             <label className="task-view-field">
-              <span>Group by</span>
+              <span>{t("Group by")}</span>
               <select
                 className="task-select"
                 value={grouping}
@@ -2080,11 +2120,11 @@ function Tasks({
                     onProfileChange({ ...profile, taskGrouping: next });
                   }
                 }}
-                aria-label="Group tasks"
+                aria-label={t("Group tasks")}
               >
                 {GROUPS.map((item) => (
                   <option key={item.id} value={item.id}>
-                    {item.label}
+                    {t(item.label)}
                   </option>
                 ))}
               </select>
@@ -2095,17 +2135,17 @@ function Tasks({
           {tasks.length === 0 ? (
             <div className="empty-state small">
               <Icon name="tasks" size={30} />
-              <strong>{query ? "No matching tasks" : "No tasks here"}</strong>
+              <strong>{query ? t("No matching tasks") : t("No tasks here")}</strong>
               <span>
                 {query
-                  ? "Try a different title or course name."
-                  : "Canvas has nothing in this list right now."}
+                  ? t("Try a different title or course name.")
+                  : t("Canvas has nothing in this list right now.")}
               </span>
             </div>
           ) : (
             groups.map((group) => (
               <div key={group.label} className="task-group">
-                <h4>{group.label}</h4>
+                <h4>{t(group.label)}</h4>
                 {group.items.map((item) => (
                   <button
                     key={item.id}
@@ -2125,7 +2165,9 @@ function Tasks({
                       <strong>{item.title}</strong>
                       <small>
                         {courseName(profile, item.courseName)}
-                        {item.points != null ? ` · ${item.points} points` : ""}
+                        {item.points != null
+                          ? ` · ${t("{count} points", { count: item.points })}`
+                          : ""}
                       </small>
                     </span>
                     <span className="task-list-due">
@@ -2146,14 +2188,14 @@ function Tasks({
         {task && narrow && (
           <button type="button" className="mobile-back" onClick={() => setSelected(null)}>
             <Icon name="left" size={15} />
-            <span>All tasks</span>
+            <span>{t("All tasks")}</span>
           </button>
         )}
         {!task ? (
           <div className="empty-state">
             <Icon name="book" size={38} />
-            <strong>Select a task</strong>
-            <span>Its brief, due date, mark and hand-in box open here.</span>
+            <strong>{t("Select a task")}</strong>
+            <span>{t("Its brief, due date, mark and hand-in box open here.")}</span>
           </div>
         ) : (
           <div className="task-detail">
@@ -2165,7 +2207,9 @@ function Tasks({
                 {courseName(profile, task.courseName).toUpperCase()}
               </span>
               {task.points != null && (
-                <span className="pill outline muted">{task.points} POINTS</span>
+                <span className="pill outline muted">
+                  {t("{count} POINTS", { count: task.points })}
+                </span>
               )}
             </div>
 
@@ -2184,25 +2228,31 @@ function Tasks({
               />
               <span style={{ color: taskStatusTint(task) }}>{taskStatusLabel(task)}</span>
               {scoreLabel(task) && <small>{scoreLabel(task)}</small>}
-              {task.late && !task.graded && <small>Submitted late</small>}
+              {task.late && !task.graded && <small>{t("Submitted late")}</small>}
             </div>
 
             <div className="detail-grid">
               <CanvasDetailRow
-                label="Due"
+                label={t("Due")}
                 value={
                   isOverdue(task) && parseWhen(task.dueAt)
-                    ? `Was due ${DAY.format(parseWhen(task.dueAt) as Date)}`
+                    ? t("Was due {date}", {
+                        date: formatDayShort(parseWhen(task.dueAt) as Date),
+                      })
                     : dueLabel(task.dueAt)
                 }
                 danger={isOverdue(task)}
               />
-              <CanvasDetailRow label="Course" value={courseName(profile, task.courseName)} />
+              <CanvasDetailRow label={t("Course")} value={courseName(profile, task.courseName)} />
               <CanvasDetailRow
-                label="Points"
-                value={task.points == null ? "Not marked" : `${task.points} points`}
+                label={t("Points")}
+                value={
+                  task.points == null
+                    ? t("Not marked")
+                    : t("{count} points", { count: task.points })
+                }
               />
-              <CanvasDetailRow label="Hand in" value={submissionLabel(task)} />
+              <CanvasDetailRow label={t("Hand in")} value={submissionLabel(task)} />
             </div>
 
             {actionError && (
@@ -2220,7 +2270,7 @@ function Tasks({
 
             {task.description && (
               <section className="detail-card assignment-body">
-                <h4>DESCRIPTION</h4>
+                <h4>{t("DESCRIPTION")}</h4>
                 <p>{stripHtml(task.description, 200_000)}</p>
               </section>
             )}
@@ -2240,16 +2290,16 @@ function Tasks({
 
             <section className="detail-card assignment-files-card">
               <header className="file-card-head">
-                <h4>YOUR WORK</h4>
+                <h4>{t("YOUR WORK")}</h4>
                 <span className="canvas-course-files-count">
-                  {(task.work ?? []).length}
+                  {formatNumber((task.work ?? []).length)}
                 </span>
               </header>
               {(task.work ?? []).length === 0 ? (
                 <p className="assignment-empty">
                   {task.submitted
-                    ? "No files were uploaded for this assignment."
-                    : "You haven't uploaded a file for this assignment yet."}
+                    ? t("No files were uploaded for this assignment.")
+                    : t("You haven't uploaded a file for this assignment yet.")}
                 </p>
               ) : (
                 <div className="file-list">
@@ -2268,7 +2318,7 @@ function Tasks({
                         className="secondary-button compact"
                         onClick={() => void downloadTaskFile(file)}
                       >
-                        Download
+                        {t("Download")}
                       </button>
                     </div>
                   ))}
@@ -2278,13 +2328,15 @@ function Tasks({
 
             <section className="detail-card assignment-files-card">
               <header className="file-card-head">
-                <h4>ASSIGNMENT FILES</h4>
+                <h4>{t("ASSIGNMENT FILES")}</h4>
                 <span className="canvas-course-files-count">
-                  {(task.files ?? []).length}
+                  {formatNumber((task.files ?? []).length)}
                 </span>
               </header>
               {(task.files ?? []).length === 0 ? (
-                <p className="assignment-empty">No files were attached to this assignment.</p>
+                <p className="assignment-empty">
+                  {t("No files were attached to this assignment.")}
+                </p>
               ) : (
                 <div className="file-list">
                   {(task.files ?? []).map((file) => (
@@ -2302,7 +2354,7 @@ function Tasks({
                         className="secondary-button compact"
                         onClick={() => void downloadTaskFile(file)}
                       >
-                        Download
+                        {t("Download")}
                       </button>
                     </div>
                   ))}
@@ -2312,14 +2364,14 @@ function Tasks({
 
             {!task.graded && task.submissionTypes.includes("online_text_entry") && (
               <section className="detail-card canvas-entry">
-                <label htmlFor="canvas-entry-text">Hand in as text</label>
+                <label htmlFor="canvas-entry-text">{t("Hand in as text")}</label>
                 <textarea
                   id="canvas-entry-text"
                   className="reply-textarea"
                   rows={5}
                   value={entry}
                   onChange={(event) => setEntry(event.target.value)}
-                  placeholder="Type your answer here…"
+                  placeholder={t("Type your answer here…")}
                 />
                 <button
                   type="button"
@@ -2327,14 +2379,14 @@ function Tasks({
                   onClick={() => void submitEntry("text")}
                   disabled={busy || entry.trim().length === 0}
                 >
-                  Submit answer
+                  {t("Submit answer")}
                 </button>
               </section>
             )}
 
             {!task.graded && task.submissionTypes.includes("online_url") && (
               <section className="detail-card canvas-entry">
-                <label htmlFor="canvas-entry-url">Hand in as a link</label>
+                <label htmlFor="canvas-entry-url">{t("Hand in as a link")}</label>
                 <input
                   id="canvas-entry-url"
                   className="canvas-input"
@@ -2348,7 +2400,7 @@ function Tasks({
                   onClick={() => void submitEntry("url")}
                   disabled={busy || link.trim().length === 0}
                 >
-                  Submit link
+                  {t("Submit link")}
                 </button>
               </section>
             )}
@@ -2362,7 +2414,13 @@ function Tasks({
                   disabled={busy}
                 >
                   <Icon name="paperclip" size={15} />
-                  <span>{busy ? "Uploading…" : task.submitted ? "Upload again" : "Upload work"}</span>
+                  <span>
+                    {busy
+                      ? t("Uploading…")
+                      : task.submitted
+                        ? t("Upload again")
+                        : t("Upload work")}
+                  </span>
                 </button>
               )}
               {task.htmlUrl && !preview && (
@@ -2372,7 +2430,7 @@ function Tasks({
                   onClick={() => void openExternal(task.htmlUrl ?? "")}
                 >
                   <Icon name="external" size={15} />
-                  <span>Open in Canvas</span>
+                  <span>{t("Open in Canvas")}</span>
                 </button>
               )}
             </div>
@@ -2489,7 +2547,7 @@ function Messages({
                 ...current.messages,
                 {
                   id: `preview-reply-${Date.now()}`,
-                  author: profile.displayName.trim() || dashboard.account.name || "You",
+                  author: profile.displayName.trim() || dashboard.account.name || t("You"),
                   createdAt: new Date().toISOString(),
                   body: `<p>${reply}</p>`,
                   attachments: [],
@@ -2535,22 +2593,22 @@ function Messages({
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search messages"
-                aria-label="Search messages"
+                placeholder={t("Search messages")}
+                aria-label={t("Search messages")}
               />
               {query && (
                 <button
                   type="button"
                   className="clear-search"
                   onClick={() => setQuery("")}
-                  aria-label="Clear search"
+                  aria-label={t("Clear search")}
                 >
                   <Icon name="close" size={13} />
                 </button>
               )}
             </div>
           </div>
-          <div className="folder-strip" role="tablist" aria-label="Message folders">
+          <div className="folder-strip" role="tablist" aria-label={t("Message folders")}>
             <button
               type="button"
               role="tab"
@@ -2558,7 +2616,7 @@ function Messages({
               className="folder-chip active"
             >
               <Icon name="inbox" size={13} />
-              <span>Inbox</span>
+              <span>{t("Inbox")}</span>
             </button>
           </div>
         </div>
@@ -2566,11 +2624,11 @@ function Messages({
           {filtered.length === 0 ? (
             <div className="empty-state small message-empty">
               <Icon name="messages" size={31} />
-              <strong>{query ? "No matching messages" : "No conversations"}</strong>
+              <strong>{query ? t("No matching messages") : t("No conversations")}</strong>
               <span>
                 {query
-                  ? "Try a different subject, sender or phrase."
-                  : "Canvas inbox messages appear here."}
+                  ? t("Try a different subject, sender or phrase.")
+                  : t("Canvas inbox messages appear here.")}
               </span>
             </div>
           ) : (
@@ -2605,7 +2663,7 @@ function Messages({
                 </span>
                 <span className="message-row-flags">
                   {item.messageCount > 1 && (
-                    <span className="thread-count">{item.messageCount}</span>
+                    <span className="thread-count">{formatNumber(item.messageCount)}</span>
                   )}
                 </span>
               </button>
@@ -2618,14 +2676,14 @@ function Messages({
         {conversation && (
           <button type="button" className="mobile-back" onClick={() => setSelected(null)}>
             <Icon name="left" size={15} />
-            <span>All messages</span>
+            <span>{t("All messages")}</span>
           </button>
         )}
         {!conversation ? (
           <div className="empty-state">
             <Icon name="mail" size={38} />
-            <strong>Select a conversation</strong>
-            <span>Choose a message to read it here.</span>
+            <strong>{t("Select a conversation")}</strong>
+            <span>{t("Choose a message to read it here.")}</span>
           </div>
         ) : (
           <div className="message-detail">
@@ -2657,16 +2715,16 @@ function Messages({
                             className="secondary-button compact sender-colour-button"
                             onClick={() => setColourOpen((open) => !open)}
                             aria-expanded={colourOpen}
-                            title={`Set a colour for ${mainSender}`}
+                            title={t("Set a colour for {name}", { name: mainSender })}
                           >
                             <span
                               className={`colour-dot ${colour ? "" : "empty"}`}
                               style={colour ? { background: colour } : undefined}
                             />
-                            <span>Colour</span>
+                            <span>{t("Colour")}</span>
                           </button>
                           {conversation.unread && (
-                            <span className="pill unread-pill">UNREAD</span>
+                            <span className="pill unread-pill">{t("UNREAD")}</span>
                           )}
                         </div>
                       </div>
@@ -2674,10 +2732,11 @@ function Messages({
                       {colourOpen && (
                         <div className="sender-colour-panel">
                           <span>
-                            Colour for <strong>{personName(profile, mainSender)}</strong>
+                            {t("Colour for")}{" "}
+                            <strong>{personName(profile, mainSender)}</strong>
                           </span>
                           <ColourSwatches
-                            label={`Colour for ${mainSender}`}
+                            label={t("Colour for {name}", { name: mainSender })}
                             value={colour}
                             onPick={(next) =>
                               onProfileChange(withSenderColour(profile, mainSender, next))
@@ -2703,10 +2762,10 @@ function Messages({
                 <div className="message-detail-divider" />
 
                 {loadingThread ? (
-                  <p className="empty-copy">Loading the thread…</p>
+                  <p className="empty-copy">{t("Loading the thread…")}</p>
                 ) : !thread || thread.messages.length === 0 ? (
                   <div className="message-body">
-                    {conversation.preview || "No messages in this thread."}
+                    {conversation.preview || t("No messages in this thread.")}
                   </div>
                 ) : (
                   <div className="canvas-thread">
@@ -2760,7 +2819,7 @@ function Messages({
               <div className="reply-heading">
                 <span>
                   <Icon name="reply" size={14} />
-                  Reply
+                  {t("Reply")}
                 </span>
                 {sending && <span className="spinner" />}
               </div>
@@ -2768,18 +2827,19 @@ function Messages({
                 className="reply-textarea"
                 value={reply}
                 onChange={(event) => setReply(event.target.value)}
-                placeholder="Write a reply…"
-                aria-label="Reply text"
+                placeholder={t("Write a reply…")}
+                aria-label={t("Reply text")}
               />
               <div className="reply-actions">
                 <span>
                   {preview
-                    ? "Preview — replies stay on this computer"
-                    : `Replying to ${
-                        conversation.people
-                          .map((person) => personName(profile, person))
-                          .join(", ") || "Canvas"
-                      }`}
+                    ? t("Preview — replies stay on this computer")
+                    : t("Replying to {names}", {
+                        names:
+                          conversation.people
+                            .map((person) => personName(profile, person))
+                            .join(", ") || "Canvas",
+                      })}
                 </span>
                 <button
                   type="button"
@@ -2787,7 +2847,7 @@ function Messages({
                   onClick={() => void send()}
                   disabled={sending || reply.trim().length === 0}
                 >
-                  {sending ? "Sending…" : "Send Reply"}
+                  {sending ? t("Sending…") : t("Send Reply")}
                 </button>
               </div>
             </div>
@@ -2834,15 +2894,15 @@ function Notices({
     <div className={`notices-layout ${notice ? "show-detail" : ""}`}>
       <section className="notice-list-panel">
         <div className="notice-list-heading">
-          <span>Canvas announcements</span>
-          <span>{dashboard.announcements.length}</span>
+          <span>{t("Canvas announcements")}</span>
+          <span>{formatNumber(dashboard.announcements.length)}</span>
         </div>
         <div className="notice-list-scroll">
           {dashboard.announcements.length === 0 ? (
             <div className="empty-state small message-empty">
               <Icon name="notices" size={31} />
-              <strong>No notices yet</strong>
-              <span>Announcements from your courses appear here.</span>
+              <strong>{t("No notices yet")}</strong>
+              <span>{t("Announcements from your courses appear here.")}</span>
             </div>
           ) : (
             dashboard.announcements.map((item: CanvasAnnouncement) => (
@@ -2858,7 +2918,7 @@ function Notices({
                 </span>
                 <strong title={item.title}>{item.title}</strong>
                 <span className="notice-preview" title={stripHtml(item.message, 1_000) || undefined}>
-                  {stripHtml(item.message, 160) || "No preview available."}
+                  {stripHtml(item.message, 160) || t("No preview available.")}
                 </span>
               </button>
             ))
@@ -2870,14 +2930,14 @@ function Notices({
         {notice && (
           <button type="button" className="mobile-back" onClick={() => setSelected(null)}>
             <Icon name="left" size={15} />
-            <span>All notices</span>
+            <span>{t("All notices")}</span>
           </button>
         )}
         {!notice ? (
           <div className="empty-state">
             <Icon name="notices" size={38} />
-            <strong>Select a notice</strong>
-            <span>Course announcements open here in full.</span>
+            <strong>{t("Select a notice")}</strong>
+            <span>{t("Course announcements open here in full.")}</span>
           </div>
         ) : (
           <div className="message-detail">
@@ -2915,7 +2975,7 @@ function Notices({
                       onClick={() => void openExternal(notice.htmlUrl ?? "")}
                     >
                       <Icon name="external" size={14} />
-                      <span>Open in Canvas</span>
+                      <span>{t("Open in Canvas")}</span>
                     </button>
                   </div>
                 )}
@@ -2987,10 +3047,10 @@ function Timetable({
   );
   const shiftWeek = (weeks: number) => setDay(startOfDay(addDays(day, weeks * 7)));
   const weekRangeLabel = (start: Date) =>
-    `${start.toLocaleDateString(undefined, { day: "numeric", month: "short" })} – ${addDays(
-      start,
-      6,
-    ).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+    `${formatDateTime(start, { day: "numeric", month: "short" })} – ${formatDateTime(
+      addDays(start, 6),
+      { day: "numeric", month: "short" },
+    )}`;
 
   // Work that is already handed in or marked is not owed this week, and the
   // rows carry no submission state, so only outstanding tasks are listed.
@@ -3010,7 +3070,7 @@ function Timetable({
     <div className="timetable canvas-timetable">
       <div className="day-strip">
         {view === "day" ? (
-          <div className="day-chips" role="group" aria-label="Choose day">
+          <div className="day-chips" role="group" aria-label={t("Choose day")}>
             {days.map((date) => {
               const active = sameDay(date, day);
               const today = sameDay(date, new Date());
@@ -3021,14 +3081,14 @@ function Timetable({
                   className={`day-chip ${active ? "active" : ""}`}
                   onClick={() => setDay(startOfDay(date))}
                 >
-                  <span>{today ? "TODAY" : WEEKDAY.format(date).toUpperCase()}</span>
-                  <strong>{date.getDate()}</strong>
+                  <span>{today ? t("TODAY") : formatWeekdayShort(date).toUpperCase()}</span>
+                  <strong>{formatNumber(date.getDate())}</strong>
                 </button>
               );
             })}
           </div>
         ) : (
-          <div className="week-chips" role="group" aria-label="Choose week">
+          <div className="week-chips" role="group" aria-label={t("Choose week")}>
             {[-2, -1, 0, 1, 2].map((offset) => {
               const start = startOfWeek(addDays(day, offset * 7));
               const active = sameDay(start, week);
@@ -3040,7 +3100,7 @@ function Timetable({
                   className={`week-range-chip ${active ? "active" : ""}`}
                   onClick={() => setDay(startOfDay(start))}
                 >
-                  <span>{current ? "THIS WEEK" : "WEEK OF"}</span>
+                  <span>{current ? t("THIS WEEK") : t("WEEK OF")}</span>
                   <strong>{weekRangeLabel(start)}</strong>
                 </button>
               );
@@ -3052,8 +3112,8 @@ function Timetable({
             type="button"
             className="icon-button"
             onClick={() => shiftWeek(-1)}
-            aria-label="Previous week"
-            title="Previous week"
+            aria-label={t("Previous week")}
+            title={t("Previous week")}
           >
             <Icon name="left" size={15} />
           </button>
@@ -3061,19 +3121,19 @@ function Timetable({
             type="button"
             className="icon-button"
             onClick={() => shiftWeek(1)}
-            aria-label="Next week"
-            title="Next week"
+            aria-label={t("Next week")}
+            title={t("Next week")}
           >
             <Icon name="right" size={15} />
           </button>
-          <div className="view-switch" role="group" aria-label="Timetable view">
+          <div className="view-switch" role="group" aria-label={t("Timetable view")}>
             <button
               type="button"
               className={view === "day" ? "active" : ""}
               aria-pressed={view === "day"}
               onClick={() => chooseView("day")}
             >
-              Day
+              {t("Day")}
             </button>
             <button
               type="button"
@@ -3081,7 +3141,7 @@ function Timetable({
               aria-pressed={view === "week"}
               onClick={() => chooseView("week")}
             >
-              Week
+              {t("Week")}
             </button>
           </div>
           <button
@@ -3090,7 +3150,7 @@ function Timetable({
             onClick={() => setDay(startOfDay(new Date()))}
           >
             <Icon name="refresh" size={14} />
-            <span>Today</span>
+            <span>{t("Today")}</span>
           </button>
         </div>
       </div>
@@ -3115,12 +3175,12 @@ function Timetable({
                     chooseView("day");
                   }}
                 >
-                  <span>{today ? "TODAY" : WEEKDAY.format(date)}</span>
-                  <strong>{date.getDate()}</strong>
+                  <span>{today ? t("TODAY") : formatWeekdayShort(date)}</span>
+                  <strong>{formatNumber(date.getDate())}</strong>
                   <Icon name="right" size={13} />
                 </button>
                 {dayEvents.length === 0 ? (
-                  <span className="week-empty">No events</span>
+                  <span className="week-empty">{t("No events")}</span>
                 ) : (
                   <div className="week-lessons">
                     {dayEvents.map((event) => (
@@ -3136,16 +3196,18 @@ function Timetable({
                       >
                         <span className="week-lesson-time">
                           {event.allDay || !event.startAt
-                            ? "All day"
-                            : `${TIME.format(parseWhen(event.startAt) as Date)}${
+                            ? t("All day")
+                            : `${formatClock(parseWhen(event.startAt) as Date)}${
                                 event.endAt
-                                  ? ` – ${TIME.format(parseWhen(event.endAt) as Date)}`
+                                  ? ` – ${formatClock(parseWhen(event.endAt) as Date)}`
                                   : ""
                               }`}
                         </span>
                         <strong className="week-lesson-title">{event.title}</strong>
                         {event.location && (
-                          <span className="lesson-meta">Room: {event.location}</span>
+                          <span className="lesson-meta">
+                            {t("Room: {location}", { location: event.location })}
+                          </span>
                         )}
                       </article>
                     ))}
@@ -3176,11 +3238,11 @@ function Timetable({
                     chooseView("day");
                   }}
                 >
-                  <span>{today ? "TODAY" : WEEKDAY.format(date).toUpperCase()}</span>
-                  <strong>{date.getDate()}</strong>
+                  <span>{today ? t("TODAY") : formatWeekdayShort(date).toUpperCase()}</span>
+                  <strong>{formatNumber(date.getDate())}</strong>
                 </button>
                 {dayEvents.length === 0 ? (
-                  <span className="week-empty">No events</span>
+                  <span className="week-empty">{t("No events")}</span>
                 ) : (
                   <div className="week-lessons">
                     {dayEvents.map((event) => (
@@ -3196,12 +3258,14 @@ function Timetable({
                       >
                         <span className="week-lesson-time">
                           {event.allDay || !event.startAt
-                            ? "All day"
-                            : TIME.format(parseWhen(event.startAt) as Date)}
+                            ? t("All day")
+                            : formatClock(parseWhen(event.startAt) as Date)}
                         </span>
                         <strong className="week-lesson-title">{event.title}</strong>
                         {event.location && (
-                          <span className="lesson-meta">Room: {event.location}</span>
+                          <span className="lesson-meta">
+                            {t("Room: {location}", { location: event.location })}
+                          </span>
                         )}
                       </article>
                     ))}
@@ -3214,8 +3278,8 @@ function Timetable({
       ) : events.length === 0 ? (
         <div className="timetable-empty">
           <Icon name="calendar" size={38} />
-          <strong>Nothing scheduled</strong>
-          <span>Canvas has no events on this day.</span>
+          <strong>{t("Nothing scheduled")}</strong>
+          <span>{t("Canvas has no events on this day.")}</span>
         </div>
       ) : (
         <div className="lesson-list">
@@ -3224,12 +3288,12 @@ function Timetable({
               <div className="lesson-times">
                 <strong>
                   {event.allDay || !event.startAt
-                    ? "All day"
-                    : TIME.format(parseWhen(event.startAt) as Date)}
+                    ? t("All day")
+                    : formatClock(parseWhen(event.startAt) as Date)}
                 </strong>
                 <span>
                   {event.endAt && !event.allDay
-                    ? TIME.format(parseWhen(event.endAt) as Date)
+                    ? formatClock(parseWhen(event.endAt) as Date)
                     : ""}
                 </span>
               </div>
@@ -3247,7 +3311,9 @@ function Timetable({
                   </span>
                 )}
                 {event.location && (
-                  <span className="lesson-meta">Room: {event.location}</span>
+                  <span className="lesson-meta">
+                            {t("Room: {location}", { location: event.location })}
+                          </span>
                 )}
                 {event.htmlUrl && !preview && (
                   <div className="lesson-links">
@@ -3257,7 +3323,7 @@ function Timetable({
                       onClick={() => void openExternal(event.htmlUrl ?? "")}
                     >
                       <Icon name="external" size={12} />
-                      <span>Open in Canvas</span>
+                      <span>{t("Open in Canvas")}</span>
                     </button>
                   </div>
                 )}
@@ -3269,10 +3335,10 @@ function Timetable({
 
       <section className="card canvas-due-week">
         <div className="card-heading">
-          <h3>Due this week</h3>
+          <h3>{t("Due this week")}</h3>
         </div>
         {dueThisWeek.length === 0 ? (
-          <p className="empty-copy">No assignments due in this week.</p>
+          <p className="empty-copy">{t("No assignments due in this week.")}</p>
         ) : (
           <div className="compact-list">
             {dueThisWeek.map((task) => (
@@ -3364,11 +3430,11 @@ function Courses({
   const download = async (file: CanvasFile) => {
     if (preview) {
       setFilesError(null);
-      setSaved("Preview only — no file was downloaded.");
+      setSaved(t("Preview only — no file was downloaded."));
       return;
     }
     if (!file.url) {
-      setFilesError("Canvas did not give a download link for that file.");
+      setFilesError(t("Canvas did not give a download link for that file."));
       return;
     }
     const destination = await saveDialog({ defaultPath: file.name });
@@ -3392,20 +3458,22 @@ function Courses({
         <div className="task-controls">
           {narrow && (
             <div className="phone-title-row">
-              <h2 className="phone-page-title">Courses</h2>
+              <h2 className="phone-page-title">{t("Courses")}</h2>
             </div>
           )}
           <div className="canvas-toolbar">
-            <span className="canvas-toolbar-label">Your courses</span>
-            <span className="canvas-toolbar-count">{dashboard.courses.length}</span>
+            <span className="canvas-toolbar-label">{t("Your courses")}</span>
+            <span className="canvas-toolbar-count">
+              {formatNumber(dashboard.courses.length)}
+            </span>
           </div>
         </div>
         <div className="task-list-scroll">
           {dashboard.courses.length === 0 ? (
             <div className="empty-state small">
               <Icon name="book" size={31} />
-              <strong>No active courses</strong>
-              <span>Courses you are enrolled in on Canvas appear here.</span>
+              <strong>{t("No active courses")}</strong>
+              <span>{t("Courses you are enrolled in on Canvas appear here.")}</span>
             </div>
           ) : (
             dashboard.courses.map((item) => (
@@ -3422,7 +3490,7 @@ function Courses({
                 <span className="task-list-copy">
                   <strong>{courseName(profile, item.name, item.code)}</strong>
                   <small>
-                    {item.code || "Canvas course"}
+                    {item.code || t("Canvas course")}
                     {item.grade ? ` · ${item.grade}` : ""}
                   </small>
                 </span>
@@ -3439,14 +3507,14 @@ function Courses({
         {course && (
           <button type="button" className="mobile-back" onClick={() => setSelected(null)}>
             <Icon name="left" size={15} />
-            <span>All courses</span>
+            <span>{t("All courses")}</span>
           </button>
         )}
         {!course ? (
           <div className="empty-state">
             <Icon name="book" size={38} />
-            <strong>Select a course</strong>
-            <span>Its grade, assignments and files open here.</span>
+            <strong>{t("Select a course")}</strong>
+            <span>{t("Its grade, assignments and files open here.")}</span>
           </div>
         ) : (
           <div className="task-detail">
@@ -3455,24 +3523,27 @@ function Courses({
                 className="pill outline"
                 style={{ color: classTintFor(profile, course.name, course.code) }}
               >
-                {(course.code || "CANVAS COURSE").toUpperCase()}
+                {(course.code || t("CANVAS COURSE")).toUpperCase()}
               </span>
             </div>
             <h2>{courseName(profile, course.name, course.code)}</h2>
             <div className="detail-grid">
               <CanvasDetailRow
-                label="Current score"
-                value={course.score ?? "Not released"}
+                label={t("Current score")}
+                value={course.score ?? t("Not released")}
               />
-              <CanvasDetailRow label="Grade" value={course.grade ?? "Not released"} />
+              <CanvasDetailRow
+                label={t("Grade")}
+                value={course.grade ?? t("Not released")}
+              />
             </div>
 
             <section className="detail-card">
               <header className="file-card-head">
-                <h4>ASSIGNMENTS</h4>
+                <h4>{t("ASSIGNMENTS")}</h4>
               </header>
               {dashboard.tasks.filter((task) => task.courseId === course.id).length === 0 ? (
-                <p className="assignment-empty">No assignments in this course.</p>
+                <p className="assignment-empty">{t("No assignments in this course.")}</p>
               ) : (
                 <div className="compact-list">
                   {dashboard.tasks
@@ -3504,7 +3575,7 @@ function Courses({
 
             <section className="detail-card">
               <header className="file-card-head">
-                <h4>FILES</h4>
+                <h4>{t("FILES")}</h4>
               </header>
               {filesError && (
                 <div className="notice-line error" role="alert">
@@ -3519,12 +3590,12 @@ function Courses({
                 </div>
               )}
               {loadingFiles ? (
-                <p className="assignment-empty">Loading files…</p>
+                <p className="assignment-empty">{t("Loading files…")}</p>
               ) : !files || files.length === 0 ? (
                 <p className="assignment-empty">
                   {files
-                    ? "This course has no files you can see."
-                    : "Choose the course again to load its files."}
+                    ? t("This course has no files you can see.")
+                    : t("Choose the course again to load its files.")}
                 </p>
               ) : (
                 <div className="file-list">
@@ -3543,7 +3614,7 @@ function Courses({
                         className="secondary-button compact"
                         onClick={() => void download(file)}
                       >
-                        Download
+                        {t("Download")}
                       </button>
                     </div>
                   ))}
@@ -3607,7 +3678,7 @@ function Files({
   const upload = async () => {
     if (preview) {
       setError(null);
-      setSaved("Preview only — uploads are not sent to Canvas.");
+      setSaved(t("Preview only — uploads are not sent to Canvas."));
       return;
     }
     const chosen = await openDialog({ multiple: false, directory: false });
@@ -3618,7 +3689,7 @@ function Files({
     try {
       await invoke("canvas_upload_my_file", { path: chosen });
       await load();
-      setSaved("Uploaded to your Canvas files.");
+      setSaved(t("Uploaded to your Canvas files."));
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -3629,11 +3700,11 @@ function Files({
   const download = async (file: CanvasFile) => {
     if (preview) {
       setError(null);
-      setSaved("Preview only — no file was downloaded.");
+      setSaved(t("Preview only — no file was downloaded."));
       return;
     }
     if (!file.url) {
-      setError("Canvas did not give a download link for that file.");
+      setError(t("Canvas did not give a download link for that file."));
       return;
     }
     const destination = await saveDialog({ defaultPath: file.name });
@@ -3656,15 +3727,14 @@ function Files({
     <div className={narrow ? "canvas-files" : "canvas-files wide"}>
       <div className="page-heading canvas-files-head">
         <div>
-          <h2>Your files</h2>
+          <h2>{t("Your files")}</h2>
           <p>
             {files && files.length > 0
-              ? `Uploaded to Canvas · ${files.length} file${files.length === 1 ? "" : "s"}`
-              : "Files you upload to Canvas appear here."}
+              ? t("Uploaded to Canvas · {count} files", { count: files.length })
+              : t("Files you upload to Canvas appear here.")}
           </p>
           <p className="canvas-files-note">
-            Uploading adds a file to your Canvas account&apos;s Files area. It is stored in
-            Canvas, not on this device.
+            {t("Uploading adds a file to your Canvas account's Files area. It is stored in Canvas, not on this device.")}
           </p>
         </div>
         <button
@@ -3674,7 +3744,7 @@ function Files({
           disabled={busy}
         >
           <Icon name="plus" size={14} />
-          {busy ? "Uploading…" : "Upload a file"}
+          {busy ? t("Uploading…") : t("Upload a file")}
         </button>
       </div>
 
@@ -3684,15 +3754,15 @@ function Files({
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search your files"
-            aria-label="Search your files"
+            placeholder={t("Search your files")}
+            aria-label={t("Search your files")}
           />
           {query && (
             <button
               type="button"
               className="clear-search"
               onClick={() => setQuery("")}
-              aria-label="Clear search"
+              aria-label={t("Clear search")}
             >
               <Icon name="close" size={13} />
             </button>
@@ -3707,20 +3777,22 @@ function Files({
             <Icon name="warning" size={16} />
             <span>{error}</span>
             <button type="button" className="link-button" onClick={() => void load()}>
-              Retry
+              {t("Retry")}
             </button>
           </div>
         )}
         {saved && <p className="canvas-saved">{saved}</p>}
 
         {loading ? (
-          <p className="empty-copy">Loading your files…</p>
+          <p className="empty-copy">{t("Loading your files…")}</p>
         ) : !files || files.length === 0 ? (
           <p className="empty-copy">
-            No files in your Canvas files yet. Upload one with the button above.
+            {t("No files in your Canvas files yet. Upload one with the button above.")}
           </p>
         ) : visibleFiles.length === 0 ? (
-          <p className="empty-copy">No files match “{query.trim()}”.</p>
+          <p className="empty-copy">
+            {t("No files match “{query}”.", { query: query.trim() })}
+          </p>
         ) : (
           <div className="file-list">
             {visibleFiles.map((file) => (
@@ -3738,7 +3810,7 @@ function Files({
                   className="secondary-button compact"
                   onClick={() => void download(file)}
                 >
-                  Download
+                  {t("Download")}
                 </button>
               </div>
             ))}

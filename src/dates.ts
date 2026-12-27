@@ -5,6 +5,7 @@ import type {
   LessonLink,
   OverdueSettings,
 } from "./types";
+import { formatDateTime, formatNumber, t } from "./i18n";
 
 const DM_DATE =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,9}))?)?$/;
@@ -66,56 +67,57 @@ export function weekOf(date = new Date()): Date[] {
 
 export function formatTime(date: Date | null): string {
   if (!date) return "—";
-  const hour = date.getHours() % 12 || 12;
-  const minute = String(date.getMinutes()).padStart(2, "0");
-  return `${hour}:${minute} ${date.getHours() >= 12 ? "pm" : "am"}`;
+  return formatDateTime(date, { hour: "numeric", minute: "2-digit" });
 }
 
 export function formatWeekday(date: Date): string {
-  return new Intl.DateTimeFormat("en-AU", { weekday: "short" }).format(date);
+  return formatDateTime(date, { weekday: "short" });
 }
 
 export function formatDayNumber(date: Date): string {
-  return String(date.getDate());
+  return formatNumber(date.getDate());
 }
 
 export function formatMonth(date: Date): string {
-  return new Intl.DateTimeFormat("en-AU", { month: "long" }).format(date);
+  return formatDateTime(date, { month: "long" });
 }
 
 export function formatHeaderDate(date = new Date()): string {
-  return new Intl.DateTimeFormat("en-AU", {
+  return formatDateTime(date, {
     weekday: "long",
     day: "numeric",
     month: "long",
-  }).format(date);
+  });
 }
 
 export function formatShortDate(date: Date): string {
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  return new Intl.DateTimeFormat("en-AU", {
+  return formatDateTime(date, {
     day: "numeric",
     month: "short",
     ...(sameYear ? {} : { year: "numeric" }),
-  }).format(date);
+  });
 }
 
 export function formatDueLabel(date: Date | null, now = new Date()): string {
-  if (!date) return "No due date";
-  if (sameDay(date, now)) return `Today, ${formatTime(date)}`;
-  if (sameDay(date, addDays(now, 1))) return `Tomorrow, ${formatTime(date)}`;
-  if (sameDay(date, addDays(now, -1))) return "Yesterday";
+  if (!date) return t("No due date");
+  const time = formatTime(date);
+  if (sameDay(date, now)) return t("Today, {time}", { time });
+  if (sameDay(date, addDays(now, 1))) return t("Tomorrow, {time}", { time });
+  if (sameDay(date, addDays(now, -1))) return t("Yesterday");
   const today = startOfDay(now);
   const diff = Math.round((startOfDay(date).getTime() - today.getTime()) / 86_400_000);
-  if (diff > 0 && diff < 7) return `${formatWeekday(date)}, ${formatTime(date)}`;
-  return `${formatShortDate(date)}, ${formatTime(date)}`;
+  if (diff > 0 && diff < 7) {
+    return t("{weekday}, {time}", { weekday: formatWeekday(date), time });
+  }
+  return t("{date}, {time}", { date: formatShortDate(date), time });
 }
 
 export function formatRelativeShort(date: Date | null): string {
   if (!date) return "";
   const now = new Date();
   if (sameDay(date, now)) return formatTime(date);
-  if (sameDay(date, addDays(now, -1))) return "Yesterday";
+  if (sameDay(date, addDays(now, -1))) return t("Yesterday");
   const diff = Math.round((startOfDay(now).getTime() - startOfDay(date).getTime()) / 86_400_000);
   if (diff >= 0 && diff < 7) return formatWeekday(date);
   return formatShortDate(date);
@@ -123,24 +125,32 @@ export function formatRelativeShort(date: Date | null): string {
 
 export function formatFullStamp(date: Date | null): string {
   if (!date) return "—";
-  return `${formatWeekday(date)} ${date.getDate()} ${formatMonth(date)}, ${formatTime(date)}`;
+  return formatDateTime(date, {
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function greeting(now = new Date()): string {
   const hour = now.getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
+  if (hour < 12) return t("Good morning");
+  if (hour < 17) return t("Good afternoon");
+  return t("Good evening");
 }
 
 export function updatedLabel(fetchedAt?: string | null): string {
-  if (!fetchedAt) return "Not updated yet";
+  if (!fetchedAt) return t("Not updated yet");
   const date = new Date(fetchedAt);
-  if (Number.isNaN(date.getTime())) return "Not updated yet";
+  if (Number.isNaN(date.getTime())) return t("Not updated yet");
   const seconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
-  if (seconds < 60) return "Updated just now";
-  if (seconds < 3600) return `Updated ${Math.floor(seconds / 60)} min ago`;
-  return `Updated ${formatTime(date)}`;
+  if (seconds < 60) return t("Updated just now");
+  if (seconds < 3600) {
+    return t("Updated {minutes} min ago", { minutes: Math.floor(seconds / 60) });
+  }
+  return t("Updated at {time}", { time: formatTime(date) });
 }
 
 const HTML_ENTITIES: Record<string, string> = {
@@ -269,15 +279,15 @@ export function attendanceLabel(status: number | null | undefined): string | nul
   switch (status) {
     case 1:
     case 5:
-      return "Absent";
+      return t("Absent");
     case 2:
-      return "Present";
+      return t("Present");
     case 3:
-      return "Late";
+      return t("Late");
     case 4:
-      return "Left early";
+      return t("Left early");
     case 6:
-      return "Excused";
+      return t("Excused");
     default:
       return null;
   }
@@ -315,7 +325,7 @@ export function displayName(user?: DaymapUser | null): string {
     .map((part) => part?.trim() ?? "")
     .filter(Boolean)
     .join(" ");
-  return full || user?.username || "Student";
+  return full || user?.username || t("Student");
 }
 
 export function initials(user?: DaymapUser | null): string {
@@ -379,10 +389,10 @@ export function taskShortStatus(
   task: AssessmentTask,
   settings?: OverdueSettings,
 ): string {
-  if (taskIsOverdue(task, settings)) return "Overdue";
-  if (taskIsSubmitted(task)) return "Submitted";
-  if (task.overdue && settings) return "Not overdue";
-  return task.status?.trim() || "Not submitted";
+  if (taskIsOverdue(task, settings)) return t("Overdue");
+  if (taskIsSubmitted(task)) return t("Submitted");
+  if (task.overdue && settings) return t("Not overdue");
+  return task.status?.trim() || t("Not submitted");
 }
 
 export function dueWithinWeek(

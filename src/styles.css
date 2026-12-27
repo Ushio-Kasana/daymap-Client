@@ -8653,3 +8653,42 @@ html[data-native-tabbar] .app-shell > .sidebar {
   margin-top: 0;
 }
 
+
+/* Interface language picker: in Appearance and on the setup screen. */
+.login-language-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 620;
+}
+
+.language-select {
+  min-width: 128px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: 0;
+  background: var(--field);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 5px 8px;
+}
+
+.language-select:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.language-row .settings-select {
+  min-width: 150px;
+}
+
+@media (max-width: 840px), (pointer: coarse) and (max-width: 1100px) and (max-aspect-ratio: 1/1) {
+  .language-select {
+    font-size: 16px;
+  }
+}

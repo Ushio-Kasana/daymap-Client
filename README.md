@@ -62,9 +62,8 @@ account's calendar events and appears only when the account has dated events.
 Daymap and Canvas are kept apart. Each account has its own sign-in, stored credential, cache,
 offline data and local profile, and pages from one portal never mix with the other. You can
 save several Daymap and Canvas accounts, switch between them, share the account list between
-paired devices, and open a guest session that saves nothing. A **Preview Canvas with sample
-data** option lets you try the Canvas pages without an account. See the [Features](#features)
-list below for the full Canvas set.
+paired devices, and open a guest session that saves nothing. A **Preview Canvas with sample data** option lets you try the Canvas pages without an account. See the [Features](#features)
+list below for the full Canvas set, and [Screenshots → Canvas preview](#canvas-preview) for the pages.
 
 ## Release notes
 
@@ -73,8 +72,11 @@ currently queued for the next one.
 
 ## Screenshots
 
-Captured from the desktop app running its built-in preview, which uses invented sample data and
-no school account.
+Captured from the app's browser preview in its sample-data mode at 1440×900, which uses invented
+sample data and no school account. The setup screen shows the browser-preview sign-in notice;
+the desktop and phone builds do not show it.
+
+### Pages
 
 | Overview | Tasks |
 | --- | --- |
@@ -84,13 +86,35 @@ no school account.
 | --- | --- |
 | ![Messages](docs/screenshots/03-messages.png) | ![Notices](docs/screenshots/04-notices.png) |
 
-| Timetable | Appearance |
+| Timetable — day view | Timetable — week view |
 | --- | --- |
-| ![Timetable](docs/screenshots/05-timetable.png) | ![Appearance](docs/screenshots/06-appearance.png) |
+| ![Timetable day view](docs/screenshots/05-timetable.png) | ![Timetable week view](docs/screenshots/06-timetable-week.png) |
 
-| Settings |
+| Appearance — language, themes and accent colour | Appearance — class and message colours |
+| --- | --- |
+| ![Appearance: language, themes and accent colour](docs/screenshots/07-appearance.png) | ![Appearance: class and message colours](docs/screenshots/08-appearance-colours.png) |
+
+| Appearance — backgrounds | Appearance — interface options |
+| --- | --- |
+| ![Appearance: backgrounds](docs/screenshots/09-appearance-backgrounds.png) | ![Appearance: interface options](docs/screenshots/10-appearance-interface.png) |
+
+| Settings | Settings — updates, offline data and about |
+| --- | --- |
+| ![Settings](docs/screenshots/11-settings.png) | ![Settings: updates, offline data and about](docs/screenshots/12-settings-more.png) |
+
+| Setup screen and language picker | Canvas preview |
+| --- | --- |
+| ![Setup screen and language picker](docs/screenshots/13-setup.png) | ![Canvas overview](docs/screenshots/14-canvas-overview.png) |
+
+### Canvas preview
+
+| Tasks | Courses |
+| --- | --- |
+| ![Canvas tasks](docs/screenshots/15-canvas-tasks.png) | ![Canvas courses](docs/screenshots/16-canvas-courses.png) |
+
+| Files |
 | --- |
-| ![Settings](docs/screenshots/07-settings.png) |
+| ![Canvas files](docs/screenshots/17-canvas-files.png) |
 
 ### Colour themes
 
@@ -116,6 +140,21 @@ gradient from two to five colours, and saved gradients appear as extra tiles.
 | Green | Violet hour |
 | --- | --- |
 | ![Green](docs/screenshots/themes/09-green.jpg) | ![Violet hour](docs/screenshots/themes/10-violet-hour.jpg) |
+
+### Other languages
+
+The same sample data in each translated interface, with every page, the Appearance cards, the
+setup screen, the Canvas preview and all ten colour themes:
+
+| Language | Screenshot guide |
+| --- | --- |
+| English | [English](docs/languages/en.md) |
+| Simplified Chinese | [简体中文](docs/languages/zh.md) |
+| Japanese | [日本語](docs/languages/ja.md) |
+| Hindi | [हिन्दी](docs/languages/hi.md) |
+| Korean | [한국어](docs/languages/ko.md) |
+| Russian | [Русский](docs/languages/ru.md) |
+| German | [Deutsch](docs/languages/de.md) |
 
 ## Features
 
@@ -161,6 +200,12 @@ Working today:
 - ✅ Multiple saved accounts for both Daymap and Canvas, an account switcher with per-account
   Face ID/Touch ID switches, paired devices that can share the account list, and guest
   sessions that save nothing on the device.
+- ✅ Interface languages: English, Simplified Chinese, Japanese, Hindi, Korean, Russian and
+  German. A language picker sits in Appearance and on the setup screen, and the choice is kept
+  on the device. Dates, times and numbers follow the chosen language. Interface text, the
+  setup screen, Canvas, update notices and frontend error messages are translated; error
+  messages returned by the Rust backend are still in English. Screenshot guides for each
+  language are under [Other languages](#other-languages).
 - ✅ A sample-data preview mode for looking around without an account.
 - ✅ Early iPhone and Android builds of the same interface: a floating tab bar, one pane at a
   time for Tasks, Messages and Notices, a phone-shaped sign-in page, and swipe-down refresh.
@@ -178,7 +223,6 @@ Planned for later sessions:
 - ☐ Contact export (CSV).
 - ☐ Optional menu-bar / tray behaviour.
 - ☐ Richer attachment previews inside messages.
-- ☐ More interface languages: Chinese, Japanese, Hindi, Korean, Russian and German.
 - ☐ A web version that runs in a browser without an install, and an optional self-hosted
   version that a school or user can run on their own server.
 
@@ -406,6 +450,8 @@ src/                 React UI
   profilePhoto.ts    local avatar and wallpaper resizing
   messageRecipients.ts  recipients parsed from Daymap's sent-to text
   dates.ts           Daymap date parsing and display helpers
+  i18n.ts            interface language store, translation lookup and locale formatting
+  locales/           interface text in English, Chinese, Japanese, Hindi, Korean, Russian, German
   demo.ts            sample dashboard
   updater.ts         GitHub release checks, download progress and installer hand-off
   configShare.ts     configuration document, local-network and file sharing
@@ -443,8 +489,15 @@ Verified locally on macOS:
 - Browser sample mode: overview, tasks, messages, notices, timetable, appearance and settings
   rendered without console errors or horizontal overflow, and all ten themes plus the custom
   gradient editor were checked; compose and message-detail states were also checked.
-- The README screenshots were captured from the packaged macOS app in its sample-data preview,
-  covering every page and every preset theme.
+- Interface languages: switching between all seven languages in the browser preview updated the
+  sidebar, page headings, dates, times and numbers and kept the choice after a reload. All seven
+  languages were checked on every page, the Appearance cards, the Canvas preview and the setup
+  screen, which is reachable in the browser preview with **Exit preview**.
+- The README and language-page screenshots were captured from the browser preview in its
+  sample-data mode at 1440×900, with one fixed random seed so every language and theme shows
+  the same invented names, classes, tasks and messages. They cover every page, the setup
+  screen, Canvas, Appearance and every preset theme in all seven languages. The setup screen
+  shows the browser-preview sign-in notice, which the desktop and phone builds do not show.
 - Update checks against the live GitHub release, an up-to-date state, and a mocked newer release
   with the matching platform download label and installer URL.
 - Native macOS update download/progress, digest-complete hand-off, DMG mount and quit, using a

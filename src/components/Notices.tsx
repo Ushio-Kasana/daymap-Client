@@ -6,6 +6,7 @@ import {
   stripHtml,
 } from "../dates";
 import { Icon } from "../icons";
+import { formatNumber, t } from "../i18n";
 import type { Dashboard, DaymapMessage } from "../types";
 import { useNarrowScreen } from "../useNarrowScreen";
 import { MessageDetail } from "./Messages";
@@ -44,18 +45,18 @@ export function Notices({
     <div className={`notices-layout ${selectedNotice ? "show-detail" : ""}`}>
       <section className="notice-list-panel">
         <div className="notice-list-heading">
-          <span>School notices</span>
-          <span>{dashboard.notices.length}</span>
+          <span>{t("School notices")}</span>
+          <span>{formatNumber(dashboard.notices.length)}</span>
         </div>
         <div className="notice-list-scroll">
           {dashboard.notices.length === 0 ? (
             <div className="empty-state small message-empty">
               <Icon name="notices" size={31} />
-              <strong>{obtaining ? "Obtaining notices…" : "No notices yet"}</strong>
+              <strong>{obtaining ? t("Obtaining notices…") : t("No notices yet")}</strong>
               <span>
                 {obtaining
-                  ? "Daymap is still loading school notices."
-                  : "Bulletins and announcements from your school will appear here."}
+                  ? t("Daymap is still loading school notices.")
+                  : t("Bulletins and announcements from your school will appear here.")}
               </span>
             </div>
           ) : (
@@ -79,7 +80,7 @@ export function Notices({
             onClick={() => setSelectedId(null)}
           >
             <Icon name="left" size={15} />
-            <span>All notices</span>
+            <span>{t("All notices")}</span>
           </button>
         )}
         {selectedNotice ? (
@@ -93,8 +94,8 @@ export function Notices({
         ) : (
           <div className="empty-state">
             <Icon name="notices" size={38} />
-            <strong>School notices</strong>
-            <span>Bulletins and announcements from your school appear here.</span>
+            <strong>{t("School notices")}</strong>
+            <span>{t("Bulletins and announcements from your school appear here.")}</span>
           </div>
         )}
       </section>
@@ -120,7 +121,7 @@ function NoticeCard({
       onClick={onClick}
     >
       <span className="notice-card-top">
-        <span>{notice.senderName || "School"}</span>
+        <span>{notice.senderName || t("School")}</span>
         <span>{formatRelativeShort(parseDaymapDate(notice.sentOn))}</span>
       </span>
       <strong title={subject}>{subject}</strong>
@@ -128,12 +129,12 @@ function NoticeCard({
         className="notice-preview"
         title={stripHtml(notice.text, 1_000) || undefined}
       >
-        {stripHtml(notice.text, 160) || "No preview available."}
+        {stripHtml(notice.text, 160) || t("No preview available.")}
       </span>
       {notice.hasAttachments && (
         <span className="notice-attachment">
           <Icon name="paperclip" size={11} />
-          Attachments
+          {t("Attachments")}
         </span>
       )}
     </button>

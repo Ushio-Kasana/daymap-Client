@@ -81,9 +81,11 @@ import {
   type CustomTheme,
 } from "../appearance";
 import { readBackgroundImage, readProfilePhoto } from "../profilePhoto";
+import { formatDateTime, formatNumber, t, useLanguage } from "../i18n";
 import { installHint, type UpdaterController } from "../updater";
 import { useNarrowScreen } from "../useNarrowScreen";
 import { ColourSwatches } from "./ColourSwatches";
+import { LanguagePicker } from "./LanguagePicker";
 import { FileTypePill } from "./FileTypeBadge";
 import {
   FILE_TYPE_GROUPS,
@@ -103,10 +105,22 @@ interface CacheUsage {
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${bytes} B`;
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${formatNumber(bytes / (1024 * 1024 * 1024), {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} GB`;
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${formatNumber(bytes / (1024 * 1024), {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${formatNumber(Math.max(1, Math.round(bytes / 1024)))} KB`;
+  }
+  return `${formatNumber(bytes)} B`;
 }
 
 const SECTION_META: Record<MainSection, { label: string; icon: IconName }> = {
@@ -135,8 +149,6 @@ const OVERVIEW_STAT_COPY: Record<OverviewStat, string> = {
 /// colours arrived instead of leaving a missing set to be noticed later.
 function configParts({ profile, settings }: Omit<ReceivedConfig, "from">): string[] {
   const count = (value?: Record<string, string>) => Object.keys(value ?? {}).length;
-  const plural = (amount: number, one: string, many = `${one}s`) =>
-    `${amount} ${amount === 1 ? one : many}`;
   const classes = count(profile.classNames);
   const icons = count(profile.classIcons);
   const teachers = count(profile.teacherNames);
@@ -144,12 +156,12 @@ function configParts({ profile, settings }: Omit<ReceivedConfig, "from">): strin
   const muted = settings?.mutedClasses.length ?? 0;
   const notOverdue = settings?.notOverdueTaskIds.length ?? 0;
   return [
-    classes ? plural(classes, "class name") : "",
-    icons ? plural(icons, "icon") : "",
-    teachers ? plural(teachers, "teacher name") : "",
-    colours ? plural(colours, "colour") : "",
-    muted ? plural(muted, "muted class", "muted classes") : "",
-    notOverdue ? `${plural(notOverdue, "task")} marked not overdue` : "",
+    classes ? t("{count} class name", { count: classes }) : "",
+    icons ? t("{count} icon", { count: icons }) : "",
+    teachers ? t("{count} teacher name", { count: teachers }) : "",
+    colours ? t("{count} colour", { count: colours }) : "",
+    muted ? t("{count} muted class", { count: muted }) : "",
+    notOverdue ? t("{count} task marked not overdue", { count: notOverdue }) : "",
   ].filter((part) => part.length > 0);
 }
 
@@ -161,18 +173,18 @@ function configSummary(contents: Omit<ReceivedConfig, "from">): string {
 function configContents(contents: Omit<ReceivedConfig, "from">): string {
   const parts = configParts(contents);
   return parts.length > 0
-    ? `It carries ${parts.join(", ")}.`
-    : "It carries no names, colours or overdue rules.";
+    ? t("It carries {parts}.", { parts: parts.join(", ") })
+    : t("It carries no names, colours or overdue rules.");
 }
 
 /// When the two devices last exchanged a configuration, in words.
 function syncLabel(at: number): string {
   const minutes = Math.max(0, Math.round((Date.now() - at) / 60_000));
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return t("just now");
+  if (minutes < 60) return t("{minutes} min ago", { minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(at).toLocaleDateString();
+  if (hours < 24) return t("{hours} h ago", { hours });
+  return formatDateTime(new Date(at), { day: "numeric", month: "short", year: "numeric" });
 }
 
 const START_PAGES: Array<{ id: Section; label: string }> = [
@@ -332,6 +344,7 @@ export function Settings({
   const appearance = mode === "appearance";
   const canvasPortal = portal === "canvas";
   const narrow = useNarrowScreen();
+  const language = useLanguage();
   const backgroundActive = Boolean(
     localProfile.background || localProfile.backgroundImage,
   );
@@ -393,7 +406,8 @@ export function Settings({
     });
   const saveGradientPreset = () => {
     const name =
-      presetName.trim() || `Gradient ${localProfile.gradientPresets.length + 1}`;
+      presetName.trim() ||
+      t("Gradient {number}", { number: localProfile.gradientPresets.length + 1 });
     const id = `g${Date.now().toString(36)}`;
     onLocalProfileChange({
       ...localProfile,
@@ -465,12 +479,12 @@ export function Settings({
   const active = updater.downloading || updater.opening;
   const percent = updater.progress?.percent ?? null;
   const actionLabel = updater.opening
-    ? "Opening installer…"
+    ? t("Opening installer…")
     : updater.downloading
       ? percent === null
-        ? "Downloading…"
-        : `Downloading ${percent}%`
-      : available?.downloadLabel ?? "Download update";
+        ? t("Downloading…")
+        : t("Downloading {percent}%", { percent })
+      : available?.downloadLabel ?? t("Download update");
   const installHelp = available
     ? installHint(updater.platform, Boolean(available.downloadName))
     : installHint(updater.platform);
@@ -519,7 +533,7 @@ export function Settings({
     }
   };
   const biometricName =
-    biometry === "face" ? "Face ID" : biometry === "touch" ? "Touch ID" : "biometrics";
+    biometry === "face" ? "Face ID" : biometry === "touch" ? "Touch ID" : t("biometrics");
   const keychainName = updater.platform === "ios" ? "iPhone" : "macOS";
   const aboutPlatform =
     updater.platform === "ios"
@@ -586,11 +600,13 @@ export function Settings({
         key: teacher.key,
         name: teacher.name,
         meta: [...teacher.classes].slice(0, 3).join(" · ")
-          ? `${[...teacher.classes].slice(0, 3).join(" · ")} teacher`
-          : "Teacher",
+          ? t("{subjects} teacher", {
+              subjects: [...teacher.classes].slice(0, 3).join(" · "),
+            })
+          : t("Teacher"),
       }))
       .sort((left, right) => left.name.localeCompare(right.name));
-  }, [tasks]);
+  }, [tasks, language]);
   // A teacher who also sends messages is listed with their subject, so the
   // sender list below it does not repeat them. Daymap spells a name differently
   // per screen ("K. Tanaka" on a task, "Kit TANAKA" on a message), so the names
@@ -746,7 +762,9 @@ export function Settings({
           try {
             const contents = parseConfig(event.payload.payload);
             setIncoming({ ...contents, from: event.payload.from });
-            setShareStatus(`Received a configuration from ${event.payload.from}.`);
+            setShareStatus(
+              t("Received a configuration from {from}.", { from: event.payload.from }),
+            );
             setShareError(null);
           } catch (cause) {
             setShareStatus(null);
@@ -797,7 +815,9 @@ export function Settings({
         setPairBusy(null);
         setPairError(null);
         setPairNotice(
-          `Paired with ${event.payload.name}. Changes and account lists now follow between the two devices.`,
+          t("{name} paired. Changes and account lists now follow between the two devices.", {
+            name: event.payload.name,
+          }),
         );
         refresh();
       });
@@ -827,10 +847,14 @@ export function Settings({
         (event) => {
           if (disposed) return;
           const parts: string[] = [];
-          if (event.payload.added > 0) parts.push(`${event.payload.added} new`);
-          if (event.payload.updated > 0) parts.push(`${event.payload.updated} updated`);
+          if (event.payload.added > 0) {
+            parts.push(t("{count} new", { count: event.payload.added }));
+          }
+          if (event.payload.updated > 0) {
+            parts.push(t("{count} updated", { count: event.payload.updated }));
+          }
           if (parts.length > 0) {
-            setPairNotice(`Accounts synced: ${parts.join(", ")}.`);
+            setPairNotice(t("Accounts synced: {parts}.", { parts: parts.join(", ") }));
           }
         },
       );
@@ -919,10 +943,10 @@ export function Settings({
     if (shareBusy) return;
     setShareBusy("send");
     setShareError(null);
-    setShareStatus("Looking for another device on your Wi-Fi…");
+    setShareStatus(t("Looking for another device on your Wi-Fi…"));
     try {
       const address = await sendConfig(localProfile, overdueSettings);
-      setShareStatus(`Configuration sent to ${address}.`);
+      setShareStatus(t("Configuration sent to {address}.", { address }));
     } catch (cause) {
       setShareStatus(null);
       setShareError(errorText(cause));
@@ -935,7 +959,7 @@ export function Settings({
     if (shareBusy) return;
     setShareBusy("receive");
     setShareError(null);
-    setShareStatus("Listening for a device sending its configuration…");
+    setShareStatus(t("Listening for a device sending its configuration…"));
     try {
       await receiveConfig();
     } catch (cause) {
@@ -989,7 +1013,7 @@ export function Settings({
 
   const syncPairingNow = async () => {
     setPairError(null);
-    setPairNotice("Announcing this device's newest configuration…");
+    setPairNotice(t("Announcing this device's newest configuration…"));
     try {
       await nudgeSync();
       const status = await pairStatus();
@@ -1005,21 +1029,25 @@ export function Settings({
     if (accountsSyncing) return;
     setAccountsSyncing(true);
     setPairError(null);
-    setPairNotice("Checking paired devices for accounts…");
+    setPairNotice(t("Checking paired devices for accounts…"));
     try {
       const report = await requestAccountsSync();
       if (report.reached === 0) {
         setPairNotice(
-          "No paired device answered yet. Keep both apps open; accounts follow when it answers.",
+          t("No paired device answered yet. Keep both apps open; accounts follow when it answers."),
         );
       } else {
         const parts: string[] = [];
-        if (report.added > 0) parts.push(`${report.added} new`);
-        if (report.updated > 0) parts.push(`${report.updated} updated`);
+        if (report.added > 0) {
+          parts.push(t("{count} new", { count: report.added }));
+        }
+        if (report.updated > 0) {
+          parts.push(t("{count} updated", { count: report.updated }));
+        }
         setPairNotice(
           parts.length > 0
-            ? `Accounts synced: ${parts.join(", ")}.`
-            : "Account list is up to date. The other device gets any missing accounts in a moment.",
+            ? t("Accounts synced: {parts}.", { parts: parts.join(", ") })
+            : t("Account list is up to date. The other device gets any missing accounts in a moment."),
         );
       }
       const status = await pairStatus();
@@ -1054,7 +1082,10 @@ export function Settings({
     }
     setIncoming(null);
     setShareStatus(
-      `Applied the configuration from ${incoming.from}${configSummary(incoming)}.`,
+      t("Applied the configuration from {from}{summary}.", {
+        from: incoming.from,
+        summary: configSummary(incoming),
+      }),
     );
   };
 
@@ -1062,7 +1093,7 @@ export function Settings({
     setShareError(null);
     try {
       const path = await exportConfig(localProfile, overdueSettings);
-      setShareStatus(`Saved to ${path}`);
+      setShareStatus(t("Saved to {path}", { path }));
     } catch (cause) {
       setShareError(errorText(cause));
     }
@@ -1080,7 +1111,9 @@ export function Settings({
         onSharedConfigApplied?.();
       }
       setShareStatus(
-        `Configuration imported from the file${configSummary(contents)}.`,
+        t("Configuration imported from the file{summary}.", {
+          summary: configSummary(contents),
+        }),
       );
     } catch (cause) {
       setShareError(errorText(cause));
@@ -1095,7 +1128,7 @@ export function Settings({
       applyBackground(localProfile.background, picture);
     } catch (cause) {
       setBackgroundError(
-        cause instanceof Error ? cause.message : "That picture couldn't be read.",
+        cause instanceof Error ? cause.message : t("That picture couldn't be read."),
       );
     }
   };
@@ -1108,7 +1141,7 @@ export function Settings({
       onLocalProfileChange({ ...localProfile, avatarImage: picture });
     } catch (cause) {
       setPhotoError(
-        cause instanceof Error ? cause.message : "That picture couldn't be read.",
+        cause instanceof Error ? cause.message : t("That picture couldn't be read."),
       );
     }
   };
@@ -1119,7 +1152,7 @@ export function Settings({
     setCacheNotice(null);
     try {
       await invoke("reset_cache");
-      setCacheNotice("Offline data cleared.");
+      setCacheNotice(t("Offline data cleared."));
       refreshCacheUsage();
     } catch (cause) {
       setCacheError(errorText(cause));
@@ -1153,7 +1186,7 @@ export function Settings({
         <div
           className="segmented settings-mode-switch"
           role="tablist"
-          aria-label="Settings sections"
+          aria-label={t("Settings sections")}
         >
           <span
             className="segment-thumb"
@@ -1167,7 +1200,7 @@ export function Settings({
             className={`segment ${appearance ? "" : "active"}`}
             onClick={() => onMode("settings")}
           >
-            Settings
+            {t("Settings")}
           </button>
           <button
             type="button"
@@ -1176,44 +1209,46 @@ export function Settings({
             className={`segment ${appearance ? "active" : ""}`}
             onClick={() => onMode("appearance")}
           >
-            Appearance
+            {t("Appearance")}
           </button>
         </div>
       )}
 
+      <LanguagePicker />
+
       {appearanceSharing && (
         <section className="settings-card appearance-only">
           <div className="settings-card-title">
-            <span>Canvas appearance</span>
+            <span>{t("Canvas appearance")}</span>
             <span>
               {!appearanceSharing.canShare
-                ? "NOT SHARED"
+                ? t("NOT SHARED")
                 : appearanceSharing.separate
-                  ? "SEPARATE"
-                  : "SHARED"}
+                  ? t("SEPARATE")
+                  : t("SHARED")}
             </span>
           </div>
           <p className="settings-copy">
             {!appearanceSharing.canShare
               ? appearanceSharing.preview
-                ? "Preview uses sample data and its own appearance. Leave preview to share appearance with Daymap."
-                : "Canvas keeps its own appearance until a Daymap account is connected. Sign in to Daymap to share the theme and colours between the two portals."
+                ? t("Preview uses sample data and its own appearance. Leave preview to share appearance with Daymap.")
+                : t("Canvas keeps its own appearance until a Daymap account is connected. Sign in to Daymap to share the theme and colours between the two portals.")
               : appearanceSharing.separate
-                ? "Canvas has its own theme, colours, background and interface settings. Changes here stay in Canvas and do not change Daymap."
-                : "Canvas uses Daymap's theme, colours, background and interface settings. Changes here also apply to Daymap."}
+                ? t("Canvas has its own theme, colours, background and interface settings. Changes here stay in Canvas and do not change Daymap.")
+                : t("Canvas uses Daymap's theme, colours, background and interface settings. Changes here also apply to Daymap.")}
           </p>
           <div className="settings-row">
             <div>
-              <strong>Separate Canvas appearance</strong>
+              <strong>{t("Separate Canvas appearance")}</strong>
               <span>
-                Give Canvas its own theme and colours instead of sharing them with Daymap.
+                {t("Give Canvas its own theme and colours instead of sharing them with Daymap.")}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={appearanceSharing.separate}
-              aria-label="Separate Canvas appearance"
+              aria-label={t("Separate Canvas appearance")}
               className={`settings-switch ${appearanceSharing.separate ? "on" : ""}`}
               disabled={!appearanceSharing.canShare}
               onClick={() => appearanceSharing.onChange(!appearanceSharing.separate)}
@@ -1225,8 +1260,8 @@ export function Settings({
             <Icon name="info" size={13} />
             <span>
               {appearanceSharing.canShare
-                ? "Turn the switch off to share one appearance across both portals again. Your appearance stays on this computer."
-                : "Appearance stays on this computer and is never sent to Canvas or Daymap."}
+                ? t("Turn the switch off to share one appearance across both portals again. Your appearance stays on this computer.")
+                : t("Appearance stays on this computer and is never sent to Canvas or Daymap.")}
             </span>
           </div>
         </section>
@@ -1252,20 +1287,22 @@ export function Settings({
             <h2>{accountName}</h2>
             <span>
               {demo
-                ? "Sample data"
+                ? t("Sample data")
                 : guest
-                  ? "Guest session · nothing is saved"
+                  ? t("Guest session · nothing is saved")
                   : canvasPortal
-                    ? `Canvas · ${canvasAccount?.instance ?? user.username ?? ""}`
-                    : user.username || "Signed in with Daymap"}
+                    ? t("Canvas · {instance}", {
+                        instance: canvasAccount?.instance ?? user.username ?? "",
+                      })
+                    : user.username || t("Signed in with Daymap")}
             </span>
           </div>
           {demo ? (
-            <span className="pill sample">SAMPLE DATA</span>
+            <span className="pill sample">{t("SAMPLE DATA")}</span>
           ) : guest ? (
-            <span className="pill guest">GUEST</span>
+            <span className="pill guest">{t("GUEST")}</span>
           ) : (
-            <span className="pill signed-in">SIGNED IN</span>
+            <span className="pill signed-in">{t("SIGNED IN")}</span>
           )}
         </div>
 
@@ -1274,39 +1311,39 @@ export function Settings({
         {canvasPortal ? (
           <div className="profile-grid">
             <div>
-              <span>Portal</span>
+              <span>{t("Portal")}</span>
               <strong>Canvas</strong>
             </div>
             <div>
-              <span>Address</span>
+              <span>{t("Address")}</span>
               <strong>{canvasAccount?.instance ?? "—"}</strong>
             </div>
             <div>
-              <span>User ID</span>
+              <span>{t("User ID")}</span>
               <strong>{canvasAccount?.userId ?? "—"}</strong>
             </div>
             <div>
-              <span>Session</span>
-              <strong>{demo ? "Sample" : guest ? "Guest" : "Saved"}</strong>
+              <span>{t("Session")}</span>
+              <strong>{demo ? t("Sample") : guest ? t("Guest") : t("Saved")}</strong>
             </div>
           </div>
         ) : (
           <div className="profile-grid">
             <div>
-              <span>School</span>
-              <strong>{demo ? "Sample School" : schoolLabel(user)}</strong>
+              <span>{t("School")}</span>
+              <strong>{demo ? t("Sample School") : schoolLabel(user)}</strong>
             </div>
             <div>
-              <span>School code</span>
+              <span>{t("School code")}</span>
               <strong>{(user.schoolCode || "—").toUpperCase()}</strong>
             </div>
             <div>
-              <span>Student ID</span>
+              <span>{t("Student ID")}</span>
               <strong>{user.daymapID ?? "—"}</strong>
             </div>
             <div>
-              <span>Role</span>
-              <strong>{guest ? "Guest" : "Student"}</strong>
+              <span>{t("Role")}</span>
+              <strong>{guest ? t("Guest") : t("Student")}</strong>
             </div>
           </div>
         )}
@@ -1314,19 +1351,17 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Theme</span>
+          <span>{t("Theme")}</span>
           <span>
             {(localProfile.gradientPresets.find(
               (preset) => gradientThemeId(preset.id) === localProfile.theme,
-            )?.name ?? themeName(localProfile.theme)).toUpperCase()}
+            )?.name ?? t(themeName(localProfile.theme))).toUpperCase()}
           </span>
         </div>
         <p className="settings-copy">
-          A theme sets the app&apos;s colours: panels, text, borders and buttons. System follows
-          your Mac; Light and Dark override it. Colour themes paint a soft gradient across
-          the window with frosted panels on top.
+          {t("A theme sets the app's colours: panels, text, borders and buttons. System follows your Mac; Light and Dark override it. Colour themes paint a soft gradient across the window with frosted panels on top.")}
         </p>
-        <div className="theme-grid" role="group" aria-label="Theme">
+        <div className="theme-grid" role="group" aria-label={t("Theme")}>
           {basicThemes.map((option) => (
             <button
               key={option.id || "system"}
@@ -1342,7 +1377,7 @@ export function Settings({
                 style={{ background: BASIC_THEME_PREVIEWS[option.id] }}
                 aria-hidden="true"
               />
-              <span className="theme-tile-name">{option.name}</span>
+              <span className="theme-tile-name">{t(option.name)}</span>
               <span className="theme-swatches" aria-hidden="true">
                 {option.swatches.map((colour) => (
                   <i key={colour} style={{ background: colour }} />
@@ -1353,16 +1388,15 @@ export function Settings({
         </div>
 
         <div className="theme-group-label">
-          <span>Colour themes</span>
-          {backgroundActive && <span>NOT AVAILABLE WITH A BACKGROUND</span>}
+          <span>{t("Colour themes")}</span>
+          {backgroundActive && <span>{t("NOT AVAILABLE WITH A BACKGROUND")}</span>}
         </div>
         {backgroundActive ? (
           <p className="settings-copy theme-locked-copy">
-            A background needs plain panels underneath, so only System, Light and Dark are
-            available while one is on. Remove the background to use a colour theme.
+            {t("A background needs plain panels underneath, so only System, Light and Dark are available while one is on. Remove the background to use a colour theme.")}
           </p>
         ) : (
-          <div className="theme-grid" role="group" aria-label="Colour themes">
+          <div className="theme-grid" role="group" aria-label={t("Colour themes")}>
             {colourThemes.map((option) => (
               <button
                 key={option.id}
@@ -1381,7 +1415,7 @@ export function Settings({
                   }}
                   aria-hidden="true"
                 />
-                <span className="theme-tile-name">{option.name}</span>
+                <span className="theme-tile-name">{t(option.name)}</span>
                 <span className="theme-swatches" aria-hidden="true">
                   {option.swatches.map((colour) => (
                     <i key={colour} style={{ background: colour }} />
@@ -1409,7 +1443,7 @@ export function Settings({
                 }}
                 aria-hidden="true"
               />
-              <span className="theme-tile-name">Advanced</span>
+              <span className="theme-tile-name">{t("Advanced")}</span>
               <span className="theme-swatches" aria-hidden="true">
                 {customTheme.colours.slice(0, 3).map((stop, index) => (
                   <i key={index} style={{ background: stop.colour }} />
@@ -1451,8 +1485,8 @@ export function Settings({
                     type="button"
                     className="theme-tile-remove"
                     onClick={() => deleteGradientPreset(preset.id)}
-                    aria-label={`Delete ${preset.name}`}
-                    title={`Delete ${preset.name}`}
+                    aria-label={t("Delete {name}", { name: preset.name })}
+                    title={t("Delete {name}", { name: preset.name })}
                   >
                     <Icon name="close" size={10} />
                   </button>
@@ -1463,13 +1497,13 @@ export function Settings({
         )}
         <div className="settings-row">
           <div>
-            <strong>Accent colour</strong>
+            <strong>{t("Accent colour")}</strong>
             <span>
-              Buttons, links and highlights. Leave it unset to use the theme&apos;s own accent.
+              {t("Buttons, links and highlights. Leave it unset to use the theme's own accent.")}
             </span>
           </div>
           <ColourSwatches
-            label="Accent colour"
+            label={t("Accent colour")}
             value={localProfile.accent}
             onPick={(colour) =>
               onLocalProfileChange({ ...localProfile, accent: colour })
@@ -1485,18 +1519,15 @@ export function Settings({
               {activePresetId
                 ? localProfile.gradientPresets.find(
                     (preset) => preset.id === activePresetId,
-                  )?.name ?? "Advanced gradient"
-                : "Advanced gradient"}
+                  )?.name ?? t("Advanced gradient")
+                : t("Advanced gradient")}
             </span>
             <span>
-              {customTheme.colours.length}{" "}
-              {customTheme.colours.length === 1 ? "COLOUR" : "COLOURS"}
+              {t("{count} COLOURS", { count: customTheme.colours.length })}
             </span>
           </div>
           <p className="settings-copy">
-            Build a gradient from up to five colours. Each colour has a place on screen, the
-            rotation lays them out in a new direction, and blur softens the joins so they
-            blend.
+            {t("Build a gradient from up to five colours. Each colour has a place on screen, the rotation lays them out in a new direction, and blur softens the joins so they blend.")}
           </p>
           <div className="gradient-preview">
             <span
@@ -1518,7 +1549,7 @@ export function Settings({
                   type="color"
                   className="gradient-colour"
                   value={stop.colour}
-                  aria-label={`Gradient colour ${index + 1}`}
+                  aria-label={t("Gradient colour {number}", { number: index + 1 })}
                   onChange={(event) =>
                     setCustomStop(index, { colour: event.target.value })
                   }
@@ -1530,16 +1561,16 @@ export function Settings({
                   max={100}
                   step={1}
                   value={stop.position}
-                  aria-label={`Colour ${index + 1} position`}
+                  aria-label={t("Colour {number} position", { number: index + 1 })}
                   onChange={(event) =>
                     setCustomStop(index, { position: Number(event.target.value) })
                   }
                 />
-                <span className="gradient-value">{stop.position}%</span>
+                <span className="gradient-value">{formatNumber(stop.position)}%</span>
                 <button
                   type="button"
                   className="gradient-remove"
-                  aria-label={`Remove colour ${index + 1}`}
+                  aria-label={t("Remove colour {number}", { number: index + 1 })}
                   disabled={customTheme.colours.length <= CUSTOM_THEME_MIN_COLOURS}
                   onClick={() =>
                     setCustomTheme({
@@ -1559,8 +1590,10 @@ export function Settings({
               className="local-name-input preset-name-input"
               value={presetName}
               maxLength={40}
-              placeholder={`Gradient ${localProfile.gradientPresets.length + 1}`}
-              aria-label="Saved gradient name"
+              placeholder={t("Gradient {number}", {
+                number: localProfile.gradientPresets.length + 1,
+              })}
+              aria-label={t("Saved gradient name")}
               onChange={(event) => setPresetName(event.target.value)}
             />
             <button
@@ -1568,7 +1601,7 @@ export function Settings({
               className="secondary-button"
               onClick={saveGradientPreset}
             >
-              Save as tile
+              {t("Save as tile")}
             </button>
             {activePresetId && (
               <button
@@ -1576,7 +1609,7 @@ export function Settings({
                 className="secondary-button"
                 onClick={() => deleteGradientPreset(activePresetId)}
               >
-                Delete tile
+                {t("Delete tile")}
               </button>
             )}
           </div>
@@ -1599,21 +1632,21 @@ export function Settings({
                 })
               }
             >
-              Add colour
+              {t("Add colour")}
             </button>
             <button
               type="button"
               className="secondary-button"
               onClick={() => setCustomTheme(CUSTOM_THEME_DEFAULTS)}
             >
-              Reset gradient
+              {t("Reset gradient")}
             </button>
           </div>
 
           <div className="settings-row gradient-control">
             <div>
-              <strong>Rotation</strong>
-              <span>The direction the colours are laid out along.</span>
+              <strong>{t("Rotation")}</strong>
+              <span>{t("The direction the colours are laid out along.")}</span>
             </div>
             <div className="gradient-slider">
               <input
@@ -1623,18 +1656,18 @@ export function Settings({
                 max={360}
                 step={5}
                 value={customTheme.angle}
-                aria-label="Gradient rotation"
+                aria-label={t("Gradient rotation")}
                 onChange={(event) =>
                   setCustomTheme({ angle: Number(event.target.value) })
                 }
               />
-              <span className="gradient-value">{customTheme.angle}°</span>
+              <span className="gradient-value">{formatNumber(customTheme.angle)}°</span>
             </div>
           </div>
           <div className="settings-row gradient-control">
             <div>
-              <strong>Blur</strong>
-              <span>Softens the colours so they blend into each other.</span>
+              <strong>{t("Blur")}</strong>
+              <span>{t("Softens the colours so they blend into each other.")}</span>
             </div>
             <div className="gradient-slider">
               <input
@@ -1644,19 +1677,18 @@ export function Settings({
                 max={50}
                 step={1}
                 value={customTheme.blur}
-                aria-label="Gradient blur"
+                aria-label={t("Gradient blur")}
                 onChange={(event) =>
                   setCustomTheme({ blur: Number(event.target.value) })
                 }
               />
-              <span className="gradient-value">{customTheme.blur}px</span>
+              <span className="gradient-value">{formatNumber(customTheme.blur)}px</span>
             </div>
           </div>
           <div className="settings-note">
             <Icon name="info" size={13} />
             <span>
-              Gradients stay on this computer. Text and panel contrast switch automatically
-              between light and dark depending on the colours you pick.
+              {t("Gradients stay on this computer. Text and panel contrast switch automatically between light and dark depending on the colours you pick.")}
             </span>
           </div>
         </section>
@@ -1664,18 +1696,15 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Background</span>
+          <span>{t("Background")}</span>
           {(localProfile.background || localProfile.backgroundImage) && (
-            <span>CUSTOM</span>
+            <span>{t("CUSTOM")}</span>
           )}
         </div>
         <p className="settings-copy">
-          A background is a gradient or picture behind the app; it does not change the
-          theme&apos;s panel or text colours. It continues behind every view — Overview,
-          Tasks, Messages, Notices, Timetable and Appearance — and by default it shows in the
-          main area only.
+          {t("A background is a gradient or picture behind the app; it does not change the theme's panel or text colours. It continues behind every view — Overview, Tasks, Messages, Notices, Timetable and Appearance — and by default it shows in the main area only.")}
         </p>
-        <div className="background-grid" role="group" aria-label="Background">
+        <div className="background-grid" role="group" aria-label={t("Background")}>
           <button
             type="button"
             className={`background-tile ${!localProfile.background && !localProfile.backgroundImage ? "active" : ""}`}
@@ -1690,7 +1719,7 @@ export function Settings({
             aria-pressed={!localProfile.background && !localProfile.backgroundImage}
           >
             <span className="background-preview none" aria-hidden="true" />
-            <span>None</span>
+            <span>{t("None")}</span>
           </button>
           {BACKGROUND_OPTIONS.map((option) => (
             <button
@@ -1707,16 +1736,15 @@ export function Settings({
                 style={{ background: option.preview }}
                 aria-hidden="true"
               />
-              <span>{option.name}</span>
+              <span>{t(option.name)}</span>
             </button>
           ))}
         </div>
         <div className="settings-row">
           <div>
-            <strong>Your own picture</strong>
+            <strong>{t("Your own picture")}</strong>
             <span>
-              A wallpaper from this device. It is resized, kept on this computer and never
-              uploaded.
+              {t("A wallpaper from this device. It is resized, kept on this computer and never uploaded.")}
             </span>
           </div>
           <div className="profile-photo-controls">
@@ -1729,14 +1757,14 @@ export function Settings({
                 void chooseBackground(event.target.files?.[0]);
                 event.target.value = "";
               }}
-              aria-label="Choose background picture"
+              aria-label={t("Choose background picture")}
             />
             <button
               type="button"
               className="secondary-button"
               onClick={() => backgroundInput.current?.click()}
             >
-              {localProfile.backgroundImage ? "Change picture" : "Choose picture"}
+              {localProfile.backgroundImage ? t("Change picture") : t("Choose picture")}
             </button>
             {localProfile.backgroundImage && (
               <button
@@ -1747,7 +1775,7 @@ export function Settings({
                   onLocalProfileChange({ ...localProfile, backgroundImage: "" });
                 }}
               >
-                Remove
+                {t("Remove")}
               </button>
             )}
           </div>
@@ -1757,15 +1785,15 @@ export function Settings({
             className="background-current"
             style={{ backgroundImage: `url("${localProfile.backgroundImage}")` }}
             role="img"
-            aria-label="Current background picture"
+            aria-label={t("Current background picture")}
           />
         )}
         {localProfile.backgroundImage && (
           <>
             <div className="settings-row gradient-control">
               <div>
-                <strong>Dim</strong>
-                <span>How much the theme&apos;s surface colour veils the picture.</span>
+                <strong>{t("Dim")}</strong>
+                <span>{t("How much the theme's surface colour veils the picture.")}</span>
               </div>
               <div className="gradient-slider">
                 <input
@@ -1775,7 +1803,7 @@ export function Settings({
                   max={90}
                   step={5}
                   value={localProfile.backgroundDim}
-                  aria-label="Background dim"
+                  aria-label={t("Background dim")}
                   onChange={(event) =>
                     onLocalProfileChange({
                       ...localProfile,
@@ -1783,13 +1811,15 @@ export function Settings({
                     })
                   }
                 />
-                <span className="gradient-value">{localProfile.backgroundDim}%</span>
+                <span className="gradient-value">
+                  {formatNumber(localProfile.backgroundDim)}%
+                </span>
               </div>
             </div>
             <div className="settings-row gradient-control">
               <div>
-                <strong>Blur</strong>
-                <span>Softens the picture so panels and text stay readable.</span>
+                <strong>{t("Blur")}</strong>
+                <span>{t("Softens the picture so panels and text stay readable.")}</span>
               </div>
               <div className="gradient-slider">
                 <input
@@ -1799,7 +1829,7 @@ export function Settings({
                   max={40}
                   step={1}
                   value={localProfile.backgroundBlur}
-                  aria-label="Background blur"
+                  aria-label={t("Background blur")}
                   onChange={(event) =>
                     onLocalProfileChange({
                       ...localProfile,
@@ -1807,18 +1837,20 @@ export function Settings({
                     })
                   }
                 />
-                <span className="gradient-value">{localProfile.backgroundBlur}px</span>
+                <span className="gradient-value">
+                  {formatNumber(localProfile.backgroundBlur)}px
+                </span>
               </div>
             </div>
             <div className="settings-row">
               <div>
-                <strong>Fit</strong>
-                <span>Fill the window, or show the whole picture with edges.</span>
+                <strong>{t("Fit")}</strong>
+                <span>{t("Fill the window, or show the whole picture with edges.")}</span>
               </div>
               <select
                 className="settings-select"
                 value={localProfile.backgroundFit}
-                aria-label="Background fit"
+                aria-label={t("Background fit")}
                 onChange={(event) =>
                   onLocalProfileChange({
                     ...localProfile,
@@ -1826,8 +1858,8 @@ export function Settings({
                   })
                 }
               >
-                <option value="cover">Fill the window</option>
-                <option value="contain">Show the whole picture</option>
+                <option value="cover">{t("Fill the window")}</option>
+                <option value="contain">{t("Show the whole picture")}</option>
               </select>
             </div>
           </>
@@ -1840,17 +1872,16 @@ export function Settings({
         {(localProfile.background || localProfile.backgroundImage) && (
           <div className="settings-row">
             <div>
-              <strong>Full-window background</strong>
+              <strong>{t("Full-window background")}</strong>
               <span>
-                On, the background continues behind the sidebar and top bar. Off, it stays
-                in the main area. This is off by default.
+                {t("On, the background continues behind the sidebar and top bar. Off, it stays in the main area. This is off by default.")}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={localProfile.backgroundFull}
-              aria-label="Full-window background"
+              aria-label={t("Full-window background")}
               className={`settings-switch ${localProfile.backgroundFull ? "on" : ""}`}
               onClick={() =>
                 onLocalProfileChange({
@@ -1867,21 +1898,21 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>File types</span>
-          {customFileColours > 0 && <span>{customFileColours} CUSTOM</span>}
+          <span>{t("File types")}</span>
+          {customFileColours > 0 && (
+            <span>{t("{count} CUSTOM", { count: customFileColours })}</span>
+          )}
         </div>
         <p className="settings-copy">
-          Files in Tasks, the timetable and a class page carry a small badge with their
-          extension, and each kind of file has a colour of its own. Pick a colour and the
-          preview below changes straight away.
+          {t("Files in Tasks, the timetable and a class page carry a small badge with their extension, and each kind of file has a colour of its own. Pick a colour and the preview below changes straight away.")}
         </p>
-        <div className="file-preview" aria-label="File badge preview">
-          <span className="file-preview-label">PREVIEW</span>
+        <div className="file-preview" aria-label={t("File badge preview")}>
+          <span className="file-preview-label">{t("PREVIEW")}</span>
           {FILE_TYPE_PREVIEW_NAMES.map((name) => (
             <div className="file-preview-row" key={name}>
               <FileTypePill type={fileTypeFor(localProfile, name)} />
               <span className="file-preview-name">{name}</span>
-              <span className="file-preview-action">Download</span>
+              <span className="file-preview-action">{t("Download")}</span>
             </div>
           ))}
         </div>
@@ -1892,14 +1923,14 @@ export function Settings({
               <label className="file-colour-row" key={group.id}>
                 <FileTypePill type={type} />
                 <span className="file-colour-copy">
-                  <strong>{group.label}</strong>
+                  <strong>{t(group.label)}</strong>
                   <span>
                     {group.extensions
                       .slice(0, 6)
                       .map((extension) => extension.toUpperCase())
                       .join(" · ")}
                     {group.extensions.length > 6
-                      ? ` +${group.extensions.length - 6}`
+                      ? ` +${formatNumber(group.extensions.length - 6)}`
                       : ""}
                   </span>
                 </span>
@@ -1907,7 +1938,7 @@ export function Settings({
                   type="color"
                   className="file-colour-input"
                   value={type.colour}
-                  aria-label={`${group.label} colour`}
+                  aria-label={t("{group} colour", { group: t(group.label) })}
                   onChange={(event) =>
                     onLocalProfileChange(
                       withFileTypeColour(localProfile, group.id, event.target.value),
@@ -1921,8 +1952,8 @@ export function Settings({
         {customExtensions.length > 0 && (
           <>
             <div className="theme-group-label">
-              <span>Your own extensions</span>
-              <span>{customExtensions.length} SET</span>
+              <span>{t("Your own extensions")}</span>
+              <span>{t("{count} SET", { count: customExtensions.length })}</span>
             </div>
             <div className="file-colour-list">
               {customExtensions.map((extension) => {
@@ -1932,13 +1963,15 @@ export function Settings({
                     <FileTypePill type={type} />
                     <span className="file-colour-copy">
                       <strong>{extension.toUpperCase()}</strong>
-                      <span>Coloured on its own</span>
+                      <span>{t("Coloured on its own")}</span>
                     </span>
                     <input
                       type="color"
                       className="file-colour-input"
                       value={type.colour}
-                      aria-label={`${extension.toUpperCase()} colour`}
+                      aria-label={t("{extension} colour", {
+                        extension: extension.toUpperCase(),
+                      })}
                       onChange={(event) =>
                         onLocalProfileChange(
                           withFileTypeColour(localProfile, extension, event.target.value),
@@ -1948,8 +1981,12 @@ export function Settings({
                     <button
                       type="button"
                       className="file-colour-remove"
-                      aria-label={`Remove ${extension.toUpperCase()}`}
-                      title={`Remove ${extension.toUpperCase()}`}
+                      aria-label={t("Remove {extension}", {
+                        extension: extension.toUpperCase(),
+                      })}
+                      title={t("Remove {extension}", {
+                        extension: extension.toUpperCase(),
+                      })}
                       onClick={() =>
                         onLocalProfileChange(withFileTypeColour(localProfile, extension, ""))
                       }
@@ -1968,7 +2005,7 @@ export function Settings({
             value={fileExtensionDraft}
             maxLength={12}
             placeholder="psd"
-            aria-label="Extension to colour"
+            aria-label={t("Extension to colour")}
             onChange={(event) => setFileExtensionDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== "Enter") return;
@@ -1982,7 +2019,7 @@ export function Settings({
             disabled={!normalizeExtension(fileExtensionDraft)}
             onClick={addFileExtension}
           >
-            Add extension
+            {t("Add extension")}
           </button>
           {customFileColours > 0 && (
             <button
@@ -1992,36 +2029,34 @@ export function Settings({
                 onLocalProfileChange({ ...localProfile, fileTypeColours: {} })
               }
             >
-              Reset colours
+              {t("Reset colours")}
             </button>
           )}
         </div>
         <div className="settings-note">
           <Icon name="info" size={13} />
           <span>
-            Downloads keep their type: when Daymap lists a file without an extension, the app
-            adds the one Daymap reports before saving it. Badge colours stay on this computer.
+            {t("Downloads keep their type: when Daymap lists a file without an extension, the app adds the one Daymap reports before saving it. Badge colours stay on this computer.")}
           </span>
         </div>
       </section>
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Interface</span>
+          <span>{t("Interface")}</span>
         </div>
         <p className="settings-copy">
-          Spacing and text size apply across the whole app. Reduced motion removes transitions,
-          and reduced transparency makes panels solid instead of frosted.
+          {t("Spacing and text size apply across the whole app. Reduced motion removes transitions, and reduced transparency makes panels solid instead of frosted.")}
         </p>
         <div className="settings-row">
           <div>
-            <strong>Density</strong>
-            <span>Compact fits more rows on screen.</span>
+            <strong>{t("Density")}</strong>
+            <span>{t("Compact fits more rows on screen.")}</span>
           </div>
           <select
             className="settings-select"
             value={localProfile.density}
-            aria-label="Interface density"
+            aria-label={t("Interface density")}
             onChange={(event) =>
               onLocalProfileChange({
                 ...localProfile,
@@ -2029,19 +2064,19 @@ export function Settings({
               })
             }
           >
-            <option value="comfortable">Comfortable</option>
-            <option value="compact">Compact</option>
+            <option value="comfortable">{t("Comfortable")}</option>
+            <option value="compact">{t("Compact")}</option>
           </select>
         </div>
         <div className="settings-row">
           <div>
-            <strong>Text size</strong>
-            <span>Scales the interface without moving anything out of place.</span>
+            <strong>{t("Text size")}</strong>
+            <span>{t("Scales the interface without moving anything out of place.")}</span>
           </div>
           <select
             className="settings-select"
             value={localProfile.textSize}
-            aria-label="Text size"
+            aria-label={t("Text size")}
             onChange={(event) =>
               onLocalProfileChange({
                 ...localProfile,
@@ -2049,24 +2084,23 @@ export function Settings({
               })
             }
           >
-            <option value="small">Small</option>
-            <option value="medium">Medium</option>
-            <option value="large">Large</option>
-            <option value="xlarge">Extra large</option>
+            <option value="small">{t("Small")}</option>
+            <option value="medium">{t("Medium")}</option>
+            <option value="large">{t("Large")}</option>
+            <option value="xlarge">{t("Extra large")}</option>
           </select>
         </div>
         <div className="settings-row">
           <div>
-            <strong>Font</strong>
+            <strong>{t("Font")}</strong>
             <span>
-              Dyslexia-friendly uses Atkinson Hyperlegible with looser letter and word
-              spacing.
+              {t("Dyslexia-friendly uses Atkinson Hyperlegible with looser letter and word spacing.")}
             </span>
           </div>
           <select
             className="settings-select"
             value={localProfile.font}
-            aria-label="Font"
+            aria-label={t("Font")}
             onChange={(event) =>
               onLocalProfileChange({
                 ...localProfile,
@@ -2074,23 +2108,23 @@ export function Settings({
               })
             }
           >
-            <option value="system">System</option>
-            <option value="rounded">Rounded</option>
-            <option value="serif">Serif</option>
-            <option value="mono">Monospace</option>
-            <option value="dyslexia">Dyslexia-friendly</option>
+            <option value="system">{t("System")}</option>
+            <option value="rounded">{t("Rounded")}</option>
+            <option value="serif">{t("Serif")}</option>
+            <option value="mono">{t("Monospace")}</option>
+            <option value="dyslexia">{t("Dyslexia-friendly")}</option>
           </select>
         </div>
         <div className="settings-row">
           <div>
-            <strong>Reduce motion</strong>
-            <span>Removes transitions and animated spinners where possible.</span>
+            <strong>{t("Reduce motion")}</strong>
+            <span>{t("Removes transitions and animated spinners where possible.")}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.reduceMotion}
-            aria-label="Reduce motion"
+            aria-label={t("Reduce motion")}
             className={`settings-switch ${localProfile.reduceMotion ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -2104,14 +2138,14 @@ export function Settings({
         </div>
         <div className="settings-row">
           <div>
-            <strong>Reduce transparency</strong>
-            <span>Makes the frosted theme panels opaque for easier reading.</span>
+            <strong>{t("Reduce transparency")}</strong>
+            <span>{t("Makes the frosted theme panels opaque for easier reading.")}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.reduceTransparency}
-            aria-label="Reduce transparency"
+            aria-label={t("Reduce transparency")}
             className={`settings-switch ${localProfile.reduceTransparency ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -2127,30 +2161,34 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Overview cards</span>
+          <span>{t("Overview cards")}</span>
           {localProfile.overviewStats.length < OVERVIEW_STAT_OPTIONS.length && (
             <span>
-              {localProfile.overviewStats.length} of {OVERVIEW_STAT_OPTIONS.length}
+              {t("{shown} of {total}", {
+                shown: formatNumber(localProfile.overviewStats.length),
+                total: formatNumber(OVERVIEW_STAT_OPTIONS.length),
+              })}
             </span>
           )}
         </div>
         <p className="settings-copy">
-          Choose which summary cards sit at the top of Overview. All four are on by
-          default, and the cards keep this order whichever are shown.
+          {t("Choose which summary cards sit at the top of Overview. All four are on by default, and the cards keep this order whichever are shown.")}
         </p>
         {OVERVIEW_STAT_OPTIONS.map((stat) => {
           const shown = localProfile.overviewStats.includes(stat);
           return (
             <div className="settings-row" key={stat}>
               <div>
-                <strong>{OVERVIEW_STAT_LABELS[stat]}</strong>
-                <span>{OVERVIEW_STAT_COPY[stat]}</span>
+                <strong>{t(OVERVIEW_STAT_LABELS[stat])}</strong>
+                <span>{t(OVERVIEW_STAT_COPY[stat])}</span>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={shown}
-                aria-label={`Show ${OVERVIEW_STAT_LABELS[stat]} card`}
+                aria-label={t("Show {name} card", {
+                  name: t(OVERVIEW_STAT_LABELS[stat]),
+                })}
                 className={`settings-switch ${shown ? "on" : ""}`}
                 onClick={() =>
                   onLocalProfileChange({
@@ -2175,26 +2213,28 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Sidebar</span>
+          <span>{t("Sidebar")}</span>
           {localProfile.hiddenSections.length > 0 && (
-            <span>{localProfile.hiddenSections.length} HIDDEN</span>
+            <span>
+              {t("{count} HIDDEN", { count: localProfile.hiddenSections.length })}
+            </span>
           )}
         </div>
         <p className="settings-copy">
           {canvasPortal
-            ? "Collapse the sidebar to its icons and choose whether counts show beside pages. Appearance and Settings stay pinned at the bottom."
-            : "Collapse the sidebar to its icons, hide pages you don't use, and choose the page Daymap opens on. Appearance and Settings stay pinned at the bottom."}
+            ? t("Collapse the sidebar to its icons and choose whether counts show beside pages. Appearance and Settings stay pinned at the bottom.")
+            : t("Collapse the sidebar to its icons, hide pages you don't use, and choose the page Daymap opens on. Appearance and Settings stay pinned at the bottom.")}
         </p>
         <div className="settings-row">
           <div>
-            <strong>Collapsed sidebar</strong>
-            <span>Show icons only until you expand it again.</span>
+            <strong>{t("Collapsed sidebar")}</strong>
+            <span>{t("Show icons only until you expand it again.")}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.sidebarCollapsed}
-            aria-label="Collapsed sidebar"
+            aria-label={t("Collapsed sidebar")}
             className={`settings-switch ${localProfile.sidebarCollapsed ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -2208,14 +2248,14 @@ export function Settings({
         </div>
         <div className="settings-row">
           <div>
-            <strong>Sidebar badges</strong>
-            <span>Show overdue and unread counts beside the pages.</span>
+            <strong>{t("Sidebar badges")}</strong>
+            <span>{t("Show overdue and unread counts beside the pages.")}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.showBadges}
-            aria-label="Sidebar badges"
+            aria-label={t("Sidebar badges")}
             className={`settings-switch ${localProfile.showBadges ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -2231,13 +2271,13 @@ export function Settings({
           <>
             <div className="settings-row">
               <div>
-                <strong>Open on</strong>
-                <span>The page Daymap shows when it starts.</span>
+                <strong>{t("Open on")}</strong>
+                <span>{t("The page Daymap shows when it starts.")}</span>
               </div>
               <select
                 className="settings-select"
                 value={localProfile.defaultSection}
-                aria-label="Page to open on"
+                aria-label={t("Page to open on")}
                 onChange={(event) =>
                   onLocalProfileChange({
                     ...localProfile,
@@ -2247,14 +2287,14 @@ export function Settings({
               >
                 {START_PAGES.map((page) => (
                   <option key={page.id} value={page.id}>
-                    {page.label}
+                    {t(page.label)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="theme-group-label">
-              <span>Pages</span>
-              <span>REORDER OR HIDE</span>
+              <span>{t("Pages")}</span>
+              <span>{t("REORDER OR HIDE")}</span>
             </div>
             <div className="sidebar-order-list">
               {localProfile.sectionOrder.map((id, index) => {
@@ -2264,14 +2304,14 @@ export function Settings({
                   <div className="sidebar-order-row" key={id}>
                     <span className="sidebar-order-name">
                       <Icon name={meta.icon} size={15} />
-                      <span>{meta.label}</span>
+                      <span>{t(meta.label)}</span>
                     </span>
                     <div className="sidebar-order-actions">
                       <button
                         type="button"
                         className="order-button"
                         disabled={index === 0}
-                        aria-label={`Move ${meta.label} up`}
+                        aria-label={t("Move {name} up", { name: t(meta.label) })}
                         onClick={() => moveSection(id, -1)}
                       >
                         ↑
@@ -2280,7 +2320,7 @@ export function Settings({
                         type="button"
                         className="order-button"
                         disabled={index === localProfile.sectionOrder.length - 1}
-                        aria-label={`Move ${meta.label} down`}
+                        aria-label={t("Move {name} down", { name: t(meta.label) })}
                         onClick={() => moveSection(id, 1)}
                       >
                         ↓
@@ -2289,8 +2329,12 @@ export function Settings({
                         type="button"
                         role="switch"
                         aria-checked={!hidden}
-                        aria-label={`Show ${meta.label}`}
-                        title={hidden ? `Show ${meta.label}` : `Hide ${meta.label}`}
+                        aria-label={t("Show {name}", { name: t(meta.label) })}
+                        title={
+                          hidden
+                            ? t("Show {name}", { name: t(meta.label) })
+                            : t("Hide {name}", { name: t(meta.label) })
+                        }
                         className={`settings-switch ${hidden ? "" : "on"}`}
                         onClick={() => toggleSection(id)}
                       >
@@ -2307,26 +2351,28 @@ export function Settings({
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>View defaults</span>
+          <span>{t("View defaults")}</span>
         </div>
         <p className="settings-copy">
-          The timetable opens in Day view unless you ask it to remember the last view. Task
-          filters, sorting and grouping, and message previews live here too.
+          {t("The timetable opens in Day view unless you ask it to remember the last view. Task filters, sorting and grouping, and message previews live here too.")}
         </p>
         <div className="settings-row">
           <div>
-            <strong>Remember timetable view</strong>
+            <strong>{t("Remember timetable view")}</strong>
             <span>
               {localProfile.timetableSaveView
-                ? `Opens in ${localProfile.timetableView === "week" ? "Week" : "Day"} view, the last one you used.`
-                : "Off, so the timetable always opens in Day view."}
+                ? t("Opens in {view} view, the last one you used.", {
+                    view:
+                      localProfile.timetableView === "week" ? t("Week") : t("Day"),
+                  })
+                : t("Off, so the timetable always opens in Day view.")}
             </span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.timetableSaveView}
-            aria-label="Remember timetable view"
+            aria-label={t("Remember timetable view")}
             className={`settings-switch ${localProfile.timetableSaveView ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -2340,14 +2386,14 @@ export function Settings({
         </div>
         <div className="settings-row">
           <div>
-            <strong>Remember task view</strong>
-            <span>Reopen Tasks with the filter, sort and grouping you last used.</span>
+            <strong>{t("Remember task view")}</strong>
+            <span>{t("Reopen Tasks with the filter, sort and grouping you last used.")}</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.taskSaveView}
-            aria-label="Remember task view"
+            aria-label={t("Remember task view")}
             className={`settings-switch ${localProfile.taskSaveView ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -2363,13 +2409,13 @@ export function Settings({
           <>
             <div className="settings-row">
               <div>
-                <strong>Task filter</strong>
-                <span>Which tasks Tasks opens on.</span>
+                <strong>{t("Task filter")}</strong>
+                <span>{t("Which tasks Tasks opens on.")}</span>
               </div>
               <select
                 className="settings-select"
                 value={localProfile.taskFilter}
-                aria-label="Default task filter"
+                aria-label={t("Default task filter")}
                 onChange={(event) =>
                   onLocalProfileChange({
                     ...localProfile,
@@ -2377,21 +2423,21 @@ export function Settings({
                   })
                 }
               >
-                <option value="upcoming">Upcoming</option>
-                <option value="overdue">Overdue</option>
-                <option value="completed">Completed</option>
-                <option value="all">All</option>
+                <option value="upcoming">{t("Upcoming")}</option>
+                <option value="overdue">{t("Overdue")}</option>
+                <option value="completed">{t("Completed")}</option>
+                <option value="all">{t("All")}</option>
               </select>
             </div>
             <div className="settings-row">
               <div>
-                <strong>Task sorting</strong>
-                <span>The order inside each group.</span>
+                <strong>{t("Task sorting")}</strong>
+                <span>{t("The order inside each group.")}</span>
               </div>
               <select
                 className="settings-select"
                 value={localProfile.taskSort}
-                aria-label="Default task sorting"
+                aria-label={t("Default task sorting")}
                 onChange={(event) =>
                   onLocalProfileChange({
                     ...localProfile,
@@ -2399,20 +2445,20 @@ export function Settings({
                   })
                 }
               >
-                <option value="due">Due date</option>
-                <option value="class">Class</option>
-                <option value="name">Name</option>
+                <option value="due">{t("Due date")}</option>
+                <option value="class">{t("Class")}</option>
+                <option value="name">{t("Name")}</option>
               </select>
             </div>
             <div className="settings-row">
               <div>
-                <strong>Task grouping</strong>
-                <span>Group tasks by date or by class.</span>
+                <strong>{t("Task grouping")}</strong>
+                <span>{t("Group tasks by date or by class.")}</span>
               </div>
               <select
                 className="settings-select"
                 value={localProfile.taskGrouping}
-                aria-label="Default task grouping"
+                aria-label={t("Default task grouping")}
                 onChange={(event) =>
                   onLocalProfileChange({
                     ...localProfile,
@@ -2420,21 +2466,21 @@ export function Settings({
                   })
                 }
               >
-                <option value="date">Date</option>
-                <option value="class">Class</option>
+                <option value="date">{t("Date")}</option>
+                <option value="class">{t("Class")}</option>
               </select>
             </div>
           </>
         )}
         <div className="settings-row">
           <div>
-            <strong>Message previews</strong>
-            <span>How much of each message appears in the list.</span>
+            <strong>{t("Message previews")}</strong>
+            <span>{t("How much of each message appears in the list.")}</span>
           </div>
           <select
             className="settings-select"
             value={localProfile.messagePreview}
-            aria-label="Message previews"
+            aria-label={t("Message previews")}
             onChange={(event) =>
               onLocalProfileChange({
                 ...localProfile,
@@ -2442,21 +2488,21 @@ export function Settings({
               })
             }
           >
-            <option value="full">Preview text</option>
-            <option value="subject">Subject only</option>
-            <option value="compact">Compact rows</option>
+            <option value="full">{t("Preview text")}</option>
+            <option value="subject">{t("Subject only")}</option>
+            <option value="compact">{t("Compact rows")}</option>
           </select>
         </div>
       </section>
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Local profile</span>
+          <span>{t("Local profile")}</span>
         </div>
         <p className="settings-copy">
           {canvasPortal
-            ? "Change the name and avatar Canvas shows on this computer. Canvas still sees your real details."
-            : "Change the name and avatar Daymap shows on this computer. Your school and Daymap still see your real details."}
+            ? t("Change the name and avatar Canvas shows on this computer. Canvas still sees your real details.")
+            : t("Change the name and avatar Daymap shows on this computer. Your school and Daymap still see your real details.")}
         </p>
         <form
           className="local-profile-form"
@@ -2465,7 +2511,7 @@ export function Settings({
             saveDisplayName();
           }}
         >
-          <label htmlFor="local-display-name">Display name</label>
+          <label htmlFor="local-display-name">{t("Display name")}</label>
           <div className="local-name-controls">
             <input
               id="local-display-name"
@@ -2474,34 +2520,40 @@ export function Settings({
               maxLength={60}
               placeholder={displayName(user)}
               onChange={(event) => setNameDraft(event.target.value)}
-              aria-label="Local display name"
+              aria-label={t("Local display name")}
             />
             <button
               type="submit"
               className="secondary-button"
               disabled={!nameDirty}
             >
-              Save
+              {t("Save")}
             </button>
           </div>
           <small>
             {localProfile.displayName
-              ? `Showing “${accountName}” instead of “${displayName(user)}”.`
-              : `Currently showing the name ${canvasPortal ? "Canvas" : "Daymap"} returns: “${displayName(user)}”.`}
+              ? t("Showing “{name}” instead of “{original}”.", {
+                  name: accountName,
+                  original: displayName(user),
+                })
+              : t("Currently showing the name {portal} returns: “{name}”.", {
+                  portal: canvasPortal ? "Canvas" : "Daymap",
+                  name: displayName(user),
+                })}
           </small>
         </form>
         {!canvasPortal && (
           <div className="settings-row">
             <div>
-              <strong>Daymap profile picture</strong>
+              <strong>{t("Daymap profile picture")}</strong>
               <span>
                 {!localProfile.useDaymapPhoto
-                  ? "Off, so the initials are used and Daymap is never asked for a picture."
+                  ? t("Off, so the initials are used and Daymap is never asked for a picture.")
                   : photoStatus === "loading"
-                    ? "Loading your picture from Daymap…"
+                    ? t("Loading your picture from Daymap…")
                     : photoStatus === "missing"
-                      ? "Daymap didn't return a picture for this account, so the initials are used."
-                      : "Your school picture, loaded once and kept on this computer. A picture you choose below takes its place."}
+                      ? t("Daymap didn't return a picture for this account, so the initials are used.")
+                      : t("Your school picture, loaded once and kept on this computer. A picture you choose below takes its place.")}
               </span>
             </div>
             <div className="profile-photo-controls">
@@ -2514,18 +2566,18 @@ export function Settings({
                 >
                   {photoStatus === "loading"
                     ? daymapPhoto
-                      ? "Refreshing…"
-                      : "Loading…"
+                      ? t("Refreshing…")
+                      : t("Loading…")
                     : daymapPhoto
-                      ? "Refresh"
-                      : "Load picture"}
+                      ? t("Refresh")
+                      : t("Load picture")}
                 </button>
               )}
               <button
                 type="button"
                 role="switch"
                 aria-checked={localProfile.useDaymapPhoto}
-                aria-label="Load my Daymap profile picture"
+                aria-label={t("Load my Daymap profile picture")}
                 className={`settings-switch ${localProfile.useDaymapPhoto ? "on" : ""}`}
                 onClick={() =>
                   onLocalProfileChange({
@@ -2541,11 +2593,11 @@ export function Settings({
         )}
         <div className="settings-row">
           <div>
-            <strong>Avatar colour</strong>
-            <span>Used behind your initials instead of the default gradient.</span>
+            <strong>{t("Avatar colour")}</strong>
+            <span>{t("Used behind your initials instead of the default gradient.")}</span>
           </div>
           <ColourSwatches
-            label="Avatar colour"
+            label={t("Avatar colour")}
             value={localProfile.avatarColour}
             onPick={(colour) =>
               onLocalProfileChange({ ...localProfile, avatarColour: colour })
@@ -2554,10 +2606,9 @@ export function Settings({
         </div>
         <div className="settings-row">
           <div>
-            <strong>Profile picture</strong>
+            <strong>{t("Profile picture")}</strong>
             <span>
-              Use a picture from this device. It is cropped to a circle and stays on this
-              computer.
+              {t("Use a picture from this device. It is cropped to a circle and stays on this computer.")}
             </span>
           </div>
           <div className="profile-photo-controls">
@@ -2570,14 +2621,14 @@ export function Settings({
                 void choosePhoto(event.target.files?.[0]);
                 event.target.value = "";
               }}
-              aria-label="Choose profile picture"
+              aria-label={t("Choose profile picture")}
             />
             <button
               type="button"
               className="secondary-button"
               onClick={() => photoInput.current?.click()}
             >
-              {localProfile.avatarImage ? "Change picture" : "Choose picture"}
+              {localProfile.avatarImage ? t("Change picture") : t("Choose picture")}
             </button>
             {localProfile.avatarImage && (
               <button
@@ -2588,7 +2639,7 @@ export function Settings({
                   onLocalProfileChange({ ...localProfile, avatarImage: "" });
                 }}
               >
-                Remove
+                {t("Remove")}
               </button>
             )}
           </div>
@@ -2601,11 +2652,11 @@ export function Settings({
         {hasLocalProfile && (
           <div className="settings-row">
             <div>
-              <strong>Reset local profile</strong>
+              <strong>{t("Reset local profile")}</strong>
               <span>
                 {canvasPortal
-                  ? "Restores the default name and avatar, and clears colours, course and sender names."
-                  : "Restores the Daymap name and default avatar, and clears colours, class and teacher names."}
+                  ? t("Restores the default name and avatar, and clears colours, course and sender names.")
+                  : t("Restores the Daymap name and default avatar, and clears colours, class and teacher names.")}
               </span>
             </div>
             <button
@@ -2613,7 +2664,7 @@ export function Settings({
               className="secondary-button"
               onClick={() => onLocalProfileChange(emptyLocalProfile())}
             >
-              Reset
+              {t("Reset")}
             </button>
           </div>
         )}
@@ -2621,27 +2672,33 @@ export function Settings({
           <Icon name="info" size={13} />
           <span>
             {canvasPortal
-              ? "Saved on this computer. Nothing here is sent to Canvas or Daymap."
-              : "Saved on this computer for this Daymap account. Nothing here is sent to Daymap."}
+              ? t("Saved on this computer. Nothing here is sent to Canvas or Daymap.")
+              : t("Saved on this computer for this Daymap account. Nothing here is sent to Daymap.")}
           </span>
         </div>
       </section>
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>{canvasPortal ? "Course names and colours" : "Class names and colours"}</span>
-          {taggedClasses > 0 && <span>{taggedClasses} SET</span>}
+          <span>
+            {canvasPortal
+              ? t("Course names and colours")
+              : t("Class names and colours")}
+          </span>
+          {taggedClasses > 0 && (
+            <span>{t("{count} SET", { count: taggedClasses })}</span>
+          )}
         </div>
         <p className="settings-copy">
           {canvasPortal
-            ? "Rename a course on this computer, give it an optional emoji or letter, and choose the colour it uses in Canvas tasks, courses and overview. Canvas still sees the original name."
-            : "Rename a class on this computer, give it an optional emoji or letter, and choose the colour it uses in the timetable, task lists and overview. Daymap still sees the original name."}
+            ? t("Rename a course on this computer, give it an optional emoji or letter, and choose the colour it uses in Canvas tasks, courses and overview. Canvas still sees the original name.")
+            : t("Rename a class on this computer, give it an optional emoji or letter, and choose the colour it uses in the timetable, task lists and overview. Daymap still sees the original name.")}
         </p>
         {classColourOptions.length === 0 ? (
           <p className="overdue-empty">
             {canvasPortal
-              ? "Courses appear here after a refresh."
-              : "Classes appear here after a refresh."}
+              ? t("Courses appear here after a refresh.")
+              : t("Classes appear here after a refresh.")}
           </p>
         ) : (
           <div className="class-label-list">
@@ -2655,8 +2712,8 @@ export function Settings({
                   value={localProfile.classIcons?.[entry.key] ?? ""}
                   maxLength={8}
                   placeholder=""
-                  title="Optional icon"
-                  aria-label={`Icon for ${entry.name}`}
+                  title={t("Optional icon")}
+                  aria-label={t("Icon for {name}", { name: entry.name })}
                   onChange={(event) =>
                     onLocalProfileChange(
                       withClassIcon(localProfile, entry.labels, event.target.value),
@@ -2668,7 +2725,7 @@ export function Settings({
                   value={localProfile.classNames?.[entry.key] ?? ""}
                   maxLength={40}
                   placeholder={entry.name}
-                  aria-label={`Display name for ${entry.name}`}
+                  aria-label={t("Display name for {name}", { name: entry.name })}
                   onChange={(event) =>
                     onLocalProfileChange(
                       withClassLabel(localProfile, entry.labels, event.target.value),
@@ -2676,7 +2733,7 @@ export function Settings({
                   }
                 />
                 <ColourSwatches
-                  label={`Colour for ${entry.name}`}
+                  label={t("Colour for {name}", { name: entry.name })}
                   value={classColourOf(entry.labels)}
                   onPick={(colour) =>
                     onLocalProfileChange(
@@ -2691,11 +2748,12 @@ export function Settings({
         {(taggedClasses > 0 || taggedAssignments > 0) && (
           <div className="settings-row">
             <div>
-              <strong>Saved colours</strong>
+              <strong>{t("Saved colours")}</strong>
               <span>
-                {taggedClasses} {taggedClasses === 1 ? "class" : "classes"} and{" "}
-                {taggedAssignments}{" "}
-                {taggedAssignments === 1 ? "assignment" : "assignments"} set.
+                {t("{classes} and {assignments} set.", {
+                  classes: t("{count} class", { count: taggedClasses }),
+                  assignments: t("{count} assignment", { count: taggedAssignments }),
+                })}
               </span>
             </div>
             <button
@@ -2709,28 +2767,29 @@ export function Settings({
                 })
               }
             >
-              Clear all
+              {t("Clear all")}
             </button>
           </div>
         )}
         <div className="settings-note">
           <Icon name="info" size={13} />
           <span>
-            The icon is optional, assignment colours are set on each task, and everything here
-            stays on this computer.
+            {t("The icon is optional, assignment colours are set on each task, and everything here stays on this computer.")}
           </span>
         </div>
       </section>
 
       <section className="settings-card appearance-only">
         <div className="settings-card-title">
-          <span>Message names and colours</span>
-          {taggedSenders > 0 && <span>{taggedSenders} TAGGED</span>}
+          <span>{t("Message names and colours")}</span>
+          {taggedSenders > 0 && (
+            <span>{t("{count} TAGGED", { count: taggedSenders })}</span>
+          )}
         </div>
         <p className="settings-copy">
           {canvasPortal
-            ? "Rename the people who appear in your Canvas conversations and give each one a colour."
-            : "Rename the teachers and senders who appear in your messages, and give each one a colour. Search for anyone else Daymap knows."}
+            ? t("Rename the people who appear in your Canvas conversations and give each one a colour.")
+            : t("Rename the teachers and senders who appear in your messages, and give each one a colour. Search for anyone else Daymap knows.")}
         </p>
 
         {!canvasPortal && (
@@ -2740,8 +2799,8 @@ export function Settings({
             <input
               value={contactQuery}
               onChange={(event) => setContactQuery(event.target.value)}
-              placeholder="Search contacts by name (minimum 3 characters)"
-              aria-label="Search contacts for a colour"
+              placeholder={t("Search contacts by name (minimum 3 characters)")}
+              aria-label={t("Search contacts for a colour")}
               disabled={!canSearchContacts}
             />
             {contactSearching && <span className="spinner" />}
@@ -2750,7 +2809,7 @@ export function Settings({
                 type="button"
                 className="clear-search"
                 onClick={() => setContactQuery("")}
-                aria-label="Clear contact search"
+                aria-label={t("Clear contact search")}
               >
                 <Icon name="close" size={13} />
               </button>
@@ -2758,7 +2817,7 @@ export function Settings({
           </div>
           {!canSearchContacts && (
             <span className="compose-hint">
-              Contact search is available in the desktop app.
+              {t("Contact search is available in the desktop app.")}
             </span>
           )}
           {contactError && (
@@ -2772,7 +2831,7 @@ export function Settings({
             contactQuery.trim().length >= 3 &&
             !contactError &&
             contactResults.length === 0 && (
-              <span className="compose-hint">No matching contacts.</span>
+              <span className="compose-hint">{t("No matching contacts.")}</span>
             )}
           {contactResults.length > 0 && (
             <div className="sender-colour-list contact-colour-results">
@@ -2792,7 +2851,7 @@ export function Settings({
 
         {teacherOptions.length > 0 && (
           <div className="colour-group">
-            <span className="colour-group-label">Teachers in your subjects</span>
+            <span className="colour-group-label">{t("Teachers in your subjects")}</span>
             <div className="class-label-list">
               {teacherOptions.map((teacher) => (
                 <div className="class-label-row teacher-row" key={teacher.key}>
@@ -2804,7 +2863,7 @@ export function Settings({
                     value={localNameFor(localProfile, teacher.name)}
                     maxLength={40}
                     placeholder={teacher.name}
-                    aria-label={`Display name for ${teacher.name}`}
+                    aria-label={t("Display name for {name}", { name: teacher.name })}
                     onChange={(event) =>
                       onLocalProfileChange(
                         withTeacherName(
@@ -2816,7 +2875,7 @@ export function Settings({
                     }
                   />
                   <ColourSwatches
-                    label={`Colour for ${teacher.name}`}
+                    label={t("Colour for {name}", { name: teacher.name })}
                     value={senderColour(localProfile, teacher.name)}
                     onPick={(colour) => setSenderColour(teacher.name, colour)}
                   />
@@ -2827,12 +2886,12 @@ export function Settings({
         )}
 
         <div className="colour-group">
-          <span className="colour-group-label">Message senders</span>
+          <span className="colour-group-label">{t("Message senders")}</span>
           {messageSenderOptions.length === 0 ? (
             <p className="overdue-empty">
               {canvasPortal
-                ? "No conversation senders yet. Names and colours appear here after a refresh."
-                : "No other senders yet. Names and colours appear here after a refresh."}
+                ? t("No conversation senders yet. Names and colours appear here after a refresh.")
+                : t("No other senders yet. Names and colours appear here after a refresh.")}
             </p>
           ) : (
             <div className="class-label-list">
@@ -2846,7 +2905,7 @@ export function Settings({
                     value={localNameFor(localProfile, sender.original)}
                     maxLength={40}
                     placeholder={sender.original}
-                    aria-label={`Display name for ${sender.original}`}
+                    aria-label={t("Display name for {name}", { name: sender.original })}
                     onChange={(event) =>
                       onLocalProfileChange(
                         withTeacherName(
@@ -2858,7 +2917,7 @@ export function Settings({
                     }
                   />
                   <ColourSwatches
-                    label={`Colour for ${sender.original}`}
+                    label={t("Colour for {name}", { name: sender.original })}
                     value={senderColour(localProfile, sender.original)}
                     onPick={(colour) => setSenderColour(sender.original, colour)}
                   />
@@ -2870,10 +2929,11 @@ export function Settings({
         {taggedSenders > 0 && (
           <div className="settings-row">
             <div>
-              <strong>Saved colours</strong>
+              <strong>{t("Saved colours")}</strong>
               <span>
-                {taggedSenders} {taggedSenders === 1 ? "sender" : "senders"} tagged on this
-                computer.
+                {t("{count} sender tagged on this computer", {
+                  count: taggedSenders,
+                })}
               </span>
             </div>
             <button
@@ -2883,15 +2943,16 @@ export function Settings({
                 onLocalProfileChange({ ...localProfile, senderColours: {} })
               }
             >
-              Clear all
+              {t("Clear all")}
             </button>
           </div>
         )}
         <div className="settings-note">
           <Icon name="info" size={13} />
           <span>
-            Names and colours stay on this computer and are not sent to
-            {canvasPortal ? " Canvas." : " Daymap."}
+            {t("Names and colours stay on this computer and are not sent to {portal}.", {
+              portal: canvasPortal ? "Canvas" : "Daymap",
+            })}
           </span>
         </div>
       </section>
@@ -2900,46 +2961,47 @@ export function Settings({
         <>
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>Refresh</span>
+          <span>{t("Refresh")}</span>
         </div>
         <p className="settings-copy">
-          Daymap checks for new tasks, messages and notices while the app is open.
+          {t("Daymap checks for new tasks, messages and notices while the app is open.")}
         </p>
         <div className="settings-row">
           <div>
-            <strong>Dashboard refresh</strong>
-            <span>Choose how often the dashboard refreshes.</span>
+            <strong>{t("Dashboard refresh")}</strong>
+            <span>{t("Choose how often the dashboard refreshes.")}</span>
           </div>
           <select
             className="settings-select"
             value={refreshMinutes}
             onChange={(event) => onRefreshMinutesChange(Number(event.target.value))}
-            aria-label="Refresh interval"
+            aria-label={t("Refresh interval")}
           >
-            <option value={1}>Every minute</option>
-            <option value={5}>Every 5 minutes</option>
-            <option value={15}>Every 15 minutes</option>
-            <option value={30}>Every 30 minutes</option>
-            <option value={0}>Manually</option>
+            <option value={1}>{t("Every minute")}</option>
+            <option value={5}>{t("Every 5 minutes")}</option>
+            <option value={15}>{t("Every 15 minutes")}</option>
+            <option value={30}>{t("Every 30 minutes")}</option>
+            <option value={0}>{t("Manually")}</option>
           </select>
         </div>
         <div className="settings-note">
           <Icon name="info" size={13} />
-          <span>Refresh only runs while Daymap is open. You can also refresh from the top bar.</span>
+          <span>
+            {t("Refresh only runs while Daymap is open. You can also refresh from the top bar.")}
+          </span>
         </div>
       </section>
 
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>Overdue work</span>
+          <span>{t("Overdue work")}</span>
         </div>
         <p className="settings-copy">
-          Daymap can mark work as overdue after it was handed in, or for a class you no longer
-          take. Mute that class here, or mark a single task as not overdue from its task page.
+          {t("Daymap can mark work as overdue after it was handed in, or for a class you no longer take. Mute that class here, or mark a single task as not overdue from its task page.")}
         </p>
-        <div className="overdue-class-list" aria-label="Muted classes">
+        <div className="overdue-class-list" aria-label={t("Muted classes")}>
           {overdueSettings.mutedClasses.length === 0 ? (
-            <span className="overdue-empty">No classes muted yet.</span>
+            <span className="overdue-empty">{t("No classes muted yet.")}</span>
           ) : (
             overdueSettings.mutedClasses.map((name) => (
               <span className="overdue-class-chip" key={name}>
@@ -2948,7 +3010,7 @@ export function Settings({
                   type="button"
                   onClick={() => removeMutedClass(name)}
                   disabled={demo}
-                  aria-label={`Unmute ${name}`}
+                  aria-label={t("Unmute {name}", { name })}
                 >
                   <Icon name="close" size={11} />
                 </button>
@@ -2968,8 +3030,8 @@ export function Settings({
             value={classInput}
             onChange={(event) => setClassInput(event.target.value)}
             list="overdue-class-options"
-            placeholder="Class name or code"
-            aria-label="Class to mute"
+            placeholder={t("Class name or code")}
+            aria-label={t("Class to mute")}
             disabled={demo}
           />
           <datalist id="overdue-class-options">
@@ -2982,17 +3044,17 @@ export function Settings({
             className="secondary-button"
             disabled={demo || !classInput.trim()}
           >
-            Mute class
+            {t("Mute class")}
           </button>
         </form>
         {overdueSettings.notOverdueTaskIds.length > 0 && (
           <div className="settings-row">
             <div>
-              <strong>Marked not overdue</strong>
+              <strong>{t("Marked not overdue")}</strong>
               <span>
-                {overdueSettings.notOverdueTaskIds.length}{" "}
-                {overdueSettings.notOverdueTaskIds.length === 1 ? "task" : "tasks"} hidden
-                locally.
+                {t("{count} task hidden locally", {
+                  count: overdueSettings.notOverdueTaskIds.length,
+                })}
               </span>
             </div>
             <button
@@ -3003,7 +3065,7 @@ export function Settings({
               }
               disabled={demo}
             >
-              Restore all
+              {t("Restore all")}
             </button>
           </div>
         )}
@@ -3015,8 +3077,7 @@ export function Settings({
         <div className="settings-note">
           <Icon name="info" size={13} />
           <span>
-            These overrides stay on this computer and are not sent to Daymap. Your school and
-            Daymap still see the original status.
+            {t("These overrides stay on this computer and are not sent to Daymap. Your school and Daymap still see the original status.")}
           </span>
         </div>
       </section>
@@ -3026,27 +3087,33 @@ export function Settings({
       {showTouchId && (
         <section className="settings-card">
           <div className="settings-card-title">
-            <span>Unlock</span>
+            <span>{t("Unlock")}</span>
           </div>
           <p className="settings-copy">
-            Choose whether reopening this account asks for {biometricName} before restoring the
-            saved session. Each saved account has its own choice; the switch here controls
-            the one open now.
+            {t("Choose whether reopening this account asks for {biometric} before restoring the saved session. Each saved account has its own choice; the switch here controls the one open now.", {
+              biometric: biometricName,
+            })}
           </p>
           <div className="settings-row">
             <div>
-              <strong>Require {biometricName}</strong>
+              <strong>{t("Require {biometric}", { biometric: biometricName })}</strong>
               <span>
                 {touchIdEnabled
-                  ? `Daymap asks for ${biometricName}, or your ${updater.platform === "ios" ? "passcode" : "Mac password"} as a fallback, when reopening this account.`
-                  : `This account opens without the ${biometricName} prompt.`}
+                  ? t("Daymap asks for {biometric}, or your {fallback} as a fallback, when reopening this account.", {
+                      biometric: biometricName,
+                      fallback:
+                        updater.platform === "ios" ? t("passcode") : t("Mac password"),
+                    })
+                  : t("This account opens without the {biometric} prompt.", {
+                      biometric: biometricName,
+                    })}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={touchIdEnabled}
-              aria-label={`Require ${biometricName}`}
+              aria-label={t("Require {biometric}", { biometric: biometricName })}
               className={`touch-id-switch ${touchIdEnabled ? "on" : ""}`}
               onClick={() => void toggleTouchId()}
               disabled={touchIdBusy}
@@ -3062,8 +3129,9 @@ export function Settings({
           <div className="settings-note">
             <Icon name="info" size={13} />
             <span>
-              This is an app unlock, not extra keychain encryption. Your saved Daymap tokens
-              stay in the {keychainName} keychain.
+              {t("This is an app unlock, not extra keychain encryption. Your saved Daymap tokens stay in the {keychain} keychain.", {
+                keychain: keychainName,
+              })}
             </span>
           </div>
         </section>
@@ -3072,15 +3140,12 @@ export function Settings({
       {showSharing && (
         <section className="settings-card">
           <div className="settings-card-title">
-            <span>Paired devices</span>
+            <span>{t("Paired devices")}</span>
           </div>
           <p className="settings-copy">
-            Pair this {thisDeviceName} with another device running Daymap on the same Wi-Fi.
-            Once two devices are paired, a teacher or class you rename, a colour, theme or
-            overdue rule you change on one of them appears on the other whenever both apps
-            are open. Paired devices also share their account list: an account signed in on
-            the newest device appears on the other device as Sign in needed until you sign in
-            there. Sign-in tokens, passwords and anything from Daymap itself are never sent.
+            {t("Pair this device ({device}) with another device running Daymap on the same Wi-Fi. Once two devices are paired, a teacher or class you rename, a colour, theme or overdue rule you change on one of them appears on the other whenever both apps are open. Paired devices also share their account list: an account signed in on the newest device appears on the other device as Sign in needed until you sign in there. Sign-in tokens, passwords and anything from Daymap itself are never sent.", {
+              device: thisDeviceName,
+            })}
           </p>
           {pairedDevices.length > 0 && (
             <div className="pair-list">
@@ -3090,8 +3155,10 @@ export function Settings({
                     <strong>{device.name}</strong>
                     <span>
                       {device.lastSync
-                        ? `Last synced ${syncLabel(device.lastSync)}.`
-                        : "Paired. Changes follow once both apps are open."}
+                        ? t("Last synced {time}.", {
+                            time: syncLabel(device.lastSync),
+                          })
+                        : t("Paired. Changes follow once both apps are open.")}
                     </span>
                   </div>
                   <button
@@ -3100,7 +3167,7 @@ export function Settings({
                     onClick={() => unlinkDevice(device)}
                   >
                     <Icon name="close" size={14} />
-                    <span>Unlink</span>
+                    <span>{t("Unlink")}</span>
                   </button>
                 </div>
               ))}
@@ -3109,16 +3176,15 @@ export function Settings({
           {pairSession ? (
             <div className="pair-code">
               <span className="pair-code-label">
-                On the other device: Settings → Paired devices → Enter a code, then type
+                {t("On the other device: Settings → Paired devices → Enter a code, then type")}
               </span>
               <strong className="pair-code-digits">{pairSession.code}</strong>
               <span className="pair-code-note">
-                The code stops working after two minutes, and both devices must be on this
-                Wi-Fi.
+                {t("The code stops working after two minutes, and both devices must be on this Wi-Fi.")}
               </span>
               <button type="button" className="secondary-button" onClick={stopPairingCode}>
                 <Icon name="close" size={14} />
-                <span>Cancel</span>
+                <span>{t("Cancel")}</span>
               </button>
             </div>
           ) : pairEntryOpen ? (
@@ -3131,8 +3197,8 @@ export function Settings({
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
-                placeholder="6-digit code"
-                aria-label="Pairing code"
+                placeholder={t("6-digit code")}
+                aria-label={t("Pairing code")}
               />
               <button
                 type="button"
@@ -3145,7 +3211,7 @@ export function Settings({
                 ) : (
                   <Icon name="link" size={14} />
                 )}
-                <span>Pair</span>
+                <span>{t("Pair")}</span>
               </button>
               <button
                 type="button"
@@ -3156,16 +3222,18 @@ export function Settings({
                   setPairError(null);
                 }}
               >
-                <span>Cancel</span>
+                <span>{t("Cancel")}</span>
               </button>
             </div>
           ) : (
             <div className="settings-row">
               <div>
                 <strong>
-                  {pairedDevices.length > 0 ? "Pair another device" : "Pair with a code"}
+                  {pairedDevices.length > 0
+                    ? t("Pair another device")
+                    : t("Pair with a code")}
                 </strong>
-                <span>One device shows six digits, the other one types them in.</span>
+                <span>{t("One device shows six digits, the other one types them in.")}</span>
               </div>
               <div className="pair-actions">
                 <button
@@ -3175,7 +3243,7 @@ export function Settings({
                   disabled={pairBusy !== null}
                 >
                   <Icon name="sparkles" size={14} />
-                  <span>{pairBusy === "host" ? "Preparing…" : "Show a code"}</span>
+                  <span>{pairBusy === "host" ? t("Preparing…") : t("Show a code")}</span>
                 </button>
                 <button
                   type="button"
@@ -3188,7 +3256,7 @@ export function Settings({
                   disabled={pairBusy !== null}
                 >
                   <Icon name="link" size={14} />
-                  <span>Enter a code</span>
+                  <span>{t("Enter a code")}</span>
                 </button>
                 {pairedDevices.length > 0 && (
                   <>
@@ -3199,7 +3267,9 @@ export function Settings({
                       disabled={accountsSyncing || pairBusy !== null}
                     >
                       <Icon name="refresh" size={14} />
-                      <span>{accountsSyncing ? "Syncing accounts…" : "Sync accounts"}</span>
+                      <span>
+                        {accountsSyncing ? t("Syncing accounts…") : t("Sync accounts")}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -3208,7 +3278,7 @@ export function Settings({
                       disabled={pairBusy !== null || accountsSyncing}
                     >
                       <Icon name="refresh" size={14} />
-                      <span>Sync now</span>
+                      <span>{t("Sync now")}</span>
                     </button>
                   </>
                 )}
@@ -3232,18 +3302,15 @@ export function Settings({
       {showSharing && (
         <section className="settings-card">
           <div className="settings-card-title">
-            <span>Send once or use a file</span>
+            <span>{t("Send once or use a file")}</span>
           </div>
           <p className="settings-copy">
-            Send the theme, colours, class and teacher names, display name and picture from
-            this device to another one running Daymap on the same Wi-Fi. A file does the same
-            job when the devices aren&apos;t on the same network. Nothing from Daymap itself
-            travels either way.
+            {t("Send the theme, colours, class and teacher names, display name and picture from this device to another one running Daymap on the same Wi-Fi. A file does the same job when the devices aren't on the same network. Nothing from Daymap itself travels either way.")}
           </p>
           <div className="settings-row">
             <div>
-              <strong>Send to another device</strong>
-              <span>Finds a device showing Receive, then sends this device&apos;s setup.</span>
+              <strong>{t("Send to another device")}</strong>
+              <span>{t("Finds a device showing Receive, then sends this device's setup.")}</span>
             </div>
             <button
               type="button"
@@ -3256,18 +3323,20 @@ export function Settings({
               ) : (
                 <Icon name="external" size={14} />
               )}
-              <span>{shareBusy === "send" ? "Looking…" : "Send configuration"}</span>
+              <span>
+                {shareBusy === "send" ? t("Looking…") : t("Send configuration")}
+              </span>
             </button>
           </div>
           <div className="settings-row">
             <div>
-              <strong>Receive from another device</strong>
-              <span>Listens on your Wi-Fi and asks before replacing anything here.</span>
+              <strong>{t("Receive from another device")}</strong>
+              <span>{t("Listens on your Wi-Fi and asks before replacing anything here.")}</span>
             </div>
             {shareBusy === "receive" ? (
               <button type="button" className="secondary-button" onClick={stopSharing}>
                 <Icon name="close" size={14} />
-                <span>Stop</span>
+                <span>{t("Stop")}</span>
               </button>
             ) : (
               <button
@@ -3277,7 +3346,7 @@ export function Settings({
                 disabled={shareBusy !== null}
               >
                 <Icon name="download" size={14} />
-                <span>Receive configuration</span>
+                <span>{t("Receive configuration")}</span>
               </button>
             )}
           </div>
@@ -3285,9 +3354,11 @@ export function Settings({
             <div className="settings-update-available">
               <div className="settings-update-heading">
                 <div>
-                  <strong>Configuration from {incoming.from}</strong>
+                  <strong>
+                    {t("Configuration from {from}", { from: incoming.from })}
+                  </strong>
                   <span>
-                    Applying it replaces the colours, names and picture set on this device.
+                    {t("Applying it replaces the colours, names and picture set on this device.")}
                   </span>
                   <span>{configContents(incoming)}</span>
                 </div>
@@ -3300,14 +3371,14 @@ export function Settings({
                       setShareStatus(null);
                     }}
                   >
-                    Discard
+                    {t("Discard")}
                   </button>
                   <button
                     type="button"
                     className="primary-button"
                     onClick={applyIncoming}
                   >
-                    Apply
+                    {t("Apply")}
                   </button>
                 </div>
               </div>
@@ -3315,8 +3386,8 @@ export function Settings({
           )}
           <div className="settings-row">
             <div>
-              <strong>Export to a file</strong>
-              <span>Saves a JSON file you can move to another device.</span>
+              <strong>{t("Export to a file")}</strong>
+              <span>{t("Saves a JSON file you can move to another device.")}</span>
             </div>
             <button
               type="button"
@@ -3324,13 +3395,13 @@ export function Settings({
               onClick={() => void exportConfiguration()}
             >
               <Icon name="archive" size={14} />
-              <span>Export</span>
+              <span>{t("Export")}</span>
             </button>
           </div>
           <div className="settings-row">
             <div>
-              <strong>Import from a file</strong>
-              <span>Applies a configuration exported on another device.</span>
+              <strong>{t("Import from a file")}</strong>
+              <span>{t("Applies a configuration exported on another device.")}</span>
             </div>
             <div className="profile-photo-controls">
               <input
@@ -3342,7 +3413,7 @@ export function Settings({
                   void importConfiguration(event.target.files?.[0]);
                   event.target.value = "";
                 }}
-                aria-label="Choose a configuration file"
+                aria-label={t("Choose a configuration file")}
               />
               <button
                 type="button"
@@ -3350,7 +3421,7 @@ export function Settings({
                 onClick={() => importInput.current?.click()}
               >
                 <Icon name="download" size={14} />
-                <span>Choose file</span>
+                <span>{t("Choose file")}</span>
               </button>
             </div>
           </div>
@@ -3368,8 +3439,7 @@ export function Settings({
           <div className="settings-note">
             <Icon name="info" size={13} />
             <span>
-              A configuration is only ever sent to the device you choose, and only replaces
-              the local setup — your Daymap account is untouched.
+              {t("A configuration is only ever sent to the device you choose, and only replaces the local setup — your Daymap account is untouched.")}
             </span>
           </div>
         </section>
@@ -3377,15 +3447,14 @@ export function Settings({
 
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>Updates</span>
-          <span>GITHUB RELEASES</span>
+          <span>{t("Updates")}</span>
+          <span>{t("GITHUB RELEASES")}</span>
         </div>
         <div className="settings-row settings-update-row">
           <div>
-            <strong>Daymap {updater.currentVersion}</strong>
+            <strong>{t("Daymap {version}", { version: updater.currentVersion })}</strong>
             <span>
-              Checks the latest GitHub release when Daymap starts. The update banner only
-              appears when Update alerts is on.
+              {t("Checks the latest GitHub release when Daymap starts. The update banner only appears when Update alerts is on.")}
             </span>
           </div>
           <button
@@ -3399,23 +3468,24 @@ export function Settings({
             ) : (
               <Icon name="refresh" size={14} />
             )}
-            <span>{updater.checking ? "Checking…" : "Check for updates"}</span>
+            <span>
+              {updater.checking ? t("Checking…") : t("Check for updates")}
+            </span>
           </button>
         </div>
 
         <div className="settings-row">
           <div>
-            <strong>Update alerts</strong>
+            <strong>{t("Update alerts")}</strong>
             <span>
-              Shows the update banner once for each new version, then stays quiet until a
-              newer one is published. Off by default; a check here always answers.
+              {t("Shows the update banner once for each new version, then stays quiet until a newer one is published. Off by default; a check here always answers.")}
             </span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={localProfile.updateAlerts}
-            aria-label="Update alerts"
+            aria-label={t("Update alerts")}
             className={`settings-switch ${localProfile.updateAlerts ? "on" : ""}`}
             onClick={() =>
               onLocalProfileChange({
@@ -3432,15 +3502,19 @@ export function Settings({
           <div className="settings-update-available">
             <div className="settings-update-heading">
               <div>
-                <strong>Version {available.version} is available</strong>
+                <strong>
+                  {t("Version {version} is available", {
+                    version: available.version,
+                  })}
+                </strong>
                 <span>
                   {updater.downloading
-                    ? "Downloading to your Downloads folder."
+                    ? t("Downloading to your Downloads folder.")
                     : updater.opening
-                      ? "Opening the installer. Daymap will quit."
+                      ? t("Opening the installer. Daymap will quit.")
                       : updater.mobile
-                        ? "Open the release page in your browser to get it."
-                        : "Download and open the installer from here."}
+                        ? t("Open the release page in your browser to get it.")
+                        : t("Download and open the installer from here.")}
                 </span>
               </div>
               <button
@@ -3461,7 +3535,7 @@ export function Settings({
               <div
                 className="update-progress"
                 role="progressbar"
-                aria-label="Update download progress"
+                aria-label={t("Update download progress")}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={percent}
@@ -3479,7 +3553,7 @@ export function Settings({
         {!updater.available && updater.checked && !updater.checking && !updater.error && (
           <p className="settings-update-status">
             <Icon name="check" size={13} />
-            <span>You&apos;re on the latest version.</span>
+            <span>{t("You're on the latest version.")}</span>
           </p>
         )}
 
@@ -3492,7 +3566,7 @@ export function Settings({
         <div className="settings-note">
           <Icon name="info" size={13} />
           <span>
-            {available ? "Your data stays in place." : installHelp}
+            {available ? t("Your data stays in place.") : installHelp}
           </span>
         </div>
       </section>
@@ -3500,29 +3574,23 @@ export function Settings({
       {showCaching && (
         <section className="settings-card">
           <div className="settings-card-title">
-            <span>Caching</span>
+            <span>{t("Caching")}</span>
           </div>
           <p className="settings-copy">
-            Daymap and Canvas keep content on this device so they open without a connection.
-            Daymap saves every timetable week, class overview, lesson file list and assignment
-            it receives, and while nothing else is happening it also fills in the weeks around
-            today. Canvas saves its dashboard, messages and file lists, and small files can be
-            kept for offline download. Turning a switch off deletes what is already saved for
-            it and stops it being saved again. Your accounts are not affected.
+            {t("Daymap and Canvas keep content on this device so they open without a connection. Daymap saves every timetable week, class overview, lesson file list and assignment it receives, and while nothing else is happening it also fills in the weeks around today. Canvas saves its dashboard, messages and file lists, and small files can be kept for offline download. Turning a switch off deletes what is already saved for it and stops it being saved again. Your accounts are not affected.")}
           </p>
           <div className="settings-row">
             <div>
-              <strong>Cache content</strong>
+              <strong>{t("Cache content")}</strong>
               <span>
-                Dashboard, timetable weeks, class overviews with attendance, lesson files,
-                tasks, messages and class notes.
+                {t("Dashboard, timetable weeks, class overviews with attendance, lesson files, tasks, messages and class notes.")}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={cacheSettings.content}
-              aria-label="Cache content"
+              aria-label={t("Cache content")}
               className={`settings-switch ${cacheSettings.content ? "on" : ""}`}
               onClick={() => void toggleCache("content")}
               disabled={cacheSettingsBusy}
@@ -3532,14 +3600,14 @@ export function Settings({
           </div>
           <div className="settings-row">
             <div>
-              <strong>Cache contacts</strong>
-              <span>Staff and student names used for recipient search.</span>
+              <strong>{t("Cache contacts")}</strong>
+              <span>{t("Staff and student names used for recipient search.")}</span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={cacheSettings.contacts}
-              aria-label="Cache contacts"
+              aria-label={t("Cache contacts")}
               className={`settings-switch ${cacheSettings.contacts ? "on" : ""}`}
               onClick={() => void toggleCache("contacts")}
               disabled={cacheSettingsBusy}
@@ -3549,17 +3617,16 @@ export function Settings({
           </div>
           <div className="settings-row">
             <div>
-              <strong>Cache files under 2 MB</strong>
+              <strong>{t("Cache files under 2 MB")}</strong>
               <span>
-                Canvas assignment, course and personal files up to 2 MB, downloaded in the
-                background and kept for offline download.
+                {t("Canvas assignment, course and personal files up to 2 MB, downloaded in the background and kept for offline download.")}
               </span>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={cacheSettings.files}
-              aria-label="Cache files under 2 MB"
+              aria-label={t("Cache files under 2 MB")}
               className={`settings-switch ${cacheSettings.files ? "on" : ""}`}
               onClick={() => void toggleCache("files")}
               disabled={cacheSettingsBusy}
@@ -3575,8 +3642,7 @@ export function Settings({
           <div className="settings-note">
             <Icon name="info" size={13} />
             <span>
-              With contact caching off, names are requested from Daymap on each search, the
-              same way the Daymap website does it.
+              {t("With contact caching off, names are requested from Daymap on each search, the same way the Daymap website does it.")}
             </span>
           </div>
         </section>
@@ -3584,35 +3650,35 @@ export function Settings({
 
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>Offline data</span>
+          <span>{t("Offline data")}</span>
         </div>
         <p className="settings-copy">
-          Daymap and Canvas keep your last dashboard, messages, assignment details, timetable
-          weeks, Canvas pages and cached files on this device so they open without a
-          connection, and pages saved in the current run are shown without asking again. The
-          reload button fetches everything fresh, starting with the page you are on. Sign-in
-          tokens are stored separately in the operating system keychain and are not affected.
+          {t("Daymap and Canvas keep your last dashboard, messages, assignment details, timetable weeks, Canvas pages and cached files on this device so they open without a connection, and pages saved in the current run are shown without asking again. The reload button fetches everything fresh, starting with the page you are on. Sign-in tokens are stored separately in the operating system keychain and are not affected.")}
         </p>
         <div className="settings-row">
           <div>
-            <strong>Storage used</strong>
+            <strong>{t("Storage used")}</strong>
             <span>
               {cacheUsage
-                ? `${formatBytes(cacheUsage.totalBytes)} on this device${
+                ? [
+                    formatBytes(cacheUsage.totalBytes),
+                    t("on this device"),
                     cacheUsage.fileCount > 0
-                      ? ` · ${cacheUsage.fileCount} cached file${
-                          cacheUsage.fileCount === 1 ? "" : "s"
-                        }`
-                      : ""
-                  }`
-                : "Checking how much space the cache uses…"}
+                      ? t("{count} cached file", { count: cacheUsage.fileCount })
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : t("Checking how much space the cache uses…")}
             </span>
           </div>
         </div>
         <div className="settings-row">
           <div>
-            <strong>Saved offline data</strong>
-            <span>Clear the saved copy of Daymap and Canvas data if it looks out of date.</span>
+            <strong>{t("Saved offline data")}</strong>
+            <span>
+              {t("Clear the saved copy of Daymap and Canvas data if it looks out of date.")}
+            </span>
           </div>
           <button
             type="button"
@@ -3621,7 +3687,9 @@ export function Settings({
             disabled={clearingCache || demo}
           >
             <Icon name="archive" size={14} />
-            <span>{clearingCache ? "Clearing…" : "Clear offline data"}</span>
+            <span>
+              {clearingCache ? t("Clearing…") : t("Clear offline data")}
+            </span>
           </button>
         </div>
         {cacheNotice && (
@@ -3639,7 +3707,7 @@ export function Settings({
 
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>Session</span>
+          <span>{t("Session")}</span>
         </div>
         <div className="session-actions">
           {!canvasPortal && (
@@ -3650,13 +3718,15 @@ export function Settings({
               disabled={!user.schoolCode}
             >
               <Icon name="external" size={14} />
-              <span>Open Daymap in browser</span>
+              <span>{t("Open Daymap in browser")}</span>
             </button>
           )}
           {onSwitchPortal && !demo && (
             <button type="button" className="secondary-button" onClick={onSwitchPortal}>
               <Icon name="book" size={14} />
-              <span>{canvasPortal ? "Switch to Daymap" : "Switch to Canvas"}</span>
+              <span>
+                {canvasPortal ? t("Switch to Daymap") : t("Switch to Canvas")}
+              </span>
             </button>
           )}
           <button
@@ -3667,33 +3737,32 @@ export function Settings({
             <Icon name={demo ? "sparkles" : "logout"} size={14} />
             <span>
               {demo
-                ? "Exit sample data"
+                ? t("Exit sample data")
                 : guest
-                  ? "Sign out of guest"
+                  ? t("Sign out of guest")
                   : canvasPortal
-                    ? "Sign out of Canvas"
-                    : "Sign Out"}
+                    ? t("Sign out of Canvas")
+                    : t("Sign Out")}
             </span>
           </button>
         </div>
         <p className="settings-copy muted">
           {guest
-            ? "A guest session ends when you sign out or close the app. Nothing is saved."
-            : "Sign-in tokens are kept in the operating system keychain. Your password is never stored by this app."}
+            ? t("A guest session ends when you sign out or close the app. Nothing is saved.")
+            : t("Sign-in tokens are kept in the operating system keychain. Your password is never stored by this app.")}
         </p>
       </section>
 
       {!demo && !guest && isTauri() && (
         <section className="settings-card">
           <div className="settings-card-title">
-            <span>Accounts</span>
-            <span>SWITCH WITHOUT SIGNING OUT</span>
+            <span>{t("Accounts")}</span>
+            <span>{t("SWITCH WITHOUT SIGNING OUT")}</span>
           </div>
           <p className="settings-copy">
-            Accounts saved on this device. Each keeps its own sign-in and offline data, so
-            switching never mixes them. Use the {biometricName} switch to choose which
-            accounts ask for it when opened. Accounts shared from a paired device show Sign
-            in needed until you sign in on this device.
+            {t("Accounts saved on this device. Each keeps its own sign-in and offline data, so switching never mixes them. Use the {biometric} switch to choose which accounts ask for it when opened. Accounts shared from a paired device show Sign in needed until you sign in on this device.", {
+              biometric: biometricName,
+            })}
           </p>
           {([
             { key: "daymap" as const, label: "Daymap", rows: daymapRows },
@@ -3709,11 +3778,13 @@ export function Settings({
                   disabled={accountsBusy}
                 >
                   <Icon name="plus" size={13} />
-                  <span>Add {group.label} account</span>
+                  <span>{t("Add {portal} account", { portal: group.label })}</span>
                 </button>
               </div>
               {group.rows.length === 0 && (
-                <p className="settings-copy muted">No saved {group.label} accounts.</p>
+                <p className="settings-copy muted">
+                  {t("No saved {portal} accounts.", { portal: group.label })}
+                </p>
               )}
               {group.rows.map((row) => (
                 <div
@@ -3724,13 +3795,13 @@ export function Settings({
                     <strong>{row.name}</strong>
                     <span>
                       {row.detail || group.label}
-                      {row.needsSignIn ? " · Sign in needed" : ""}
+                      {row.needsSignIn ? ` · ${t("Sign in needed")}` : ""}
                     </span>
                   </div>
                   {row.needsSignIn ? (
-                    <span className="pill">SIGN IN NEEDED</span>
+                    <span className="pill">{t("SIGN IN NEEDED")}</span>
                   ) : (
-                    row.active && <span className="pill signed-in">OPEN</span>
+                    row.active && <span className="pill signed-in">{t("OPEN")}</span>
                   )}
                   {row.needsSignIn ? (
                     <button
@@ -3739,7 +3810,7 @@ export function Settings({
                       disabled={accountsBusy || !onSignInAccount}
                       onClick={() => onSignInAccount?.(group.key, row.id)}
                     >
-                      <span>Sign in</span>
+                      <span>{t("Sign in")}</span>
                     </button>
                   ) : (
                     <>
@@ -3747,8 +3818,14 @@ export function Settings({
                         type="button"
                         role="switch"
                         aria-checked={row.biometric}
-                        aria-label={`Require ${biometricName} for ${row.name}`}
-                        title={`Require ${biometricName} for ${row.name}`}
+                        aria-label={t("Require {biometric} for {name}", {
+                          biometric: biometricName,
+                          name: row.name,
+                        })}
+                        title={t("Require {biometric} for {name}", {
+                          biometric: biometricName,
+                          name: row.name,
+                        })}
                         className={`settings-switch compact ${row.biometric ? "on" : ""}`}
                         disabled={accountsBusy || !onToggleBiometric}
                         onClick={() =>
@@ -3770,7 +3847,7 @@ export function Settings({
                             })
                           }
                         >
-                          <span>Switch</span>
+                          <span>{t("Switch")}</span>
                         </button>
                       )}
                     </>
@@ -3786,7 +3863,7 @@ export function Settings({
                     }
                   >
                     <Icon name="logout" size={13} />
-                    <span>{row.active ? "Sign out" : "Remove"}</span>
+                    <span>{row.active ? t("Sign out") : t("Remove")}</span>
                   </button>
                 </div>
               ))}
@@ -3800,7 +3877,7 @@ export function Settings({
           <div className="settings-note">
             <Icon name="info" size={13} />
             <span>
-              Signing out removes only that account. Other saved accounts stay signed in.
+              {t("Signing out removes only that account. Other saved accounts stay signed in.")}
             </span>
           </div>
         </section>
@@ -3809,16 +3886,15 @@ export function Settings({
       {!canvasPortal && (
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>Reset saved data</span>
+          <span>{t("Reset saved data")}</span>
         </div>
         <p className="settings-copy">
-          Remove the saved session from the operating system keychain and delete all offline
-          dashboard, message, timetable and assignment data from this computer.
+          {t("Remove the saved session from the operating system keychain and delete all offline dashboard, message, timetable and assignment data from this computer.")}
         </p>
         <div className="settings-row">
           <div>
-            <strong>Keychain and offline cache</strong>
-            <span>Signs you out and clears saved tokens plus cached Daymap data.</span>
+            <strong>{t("Keychain and offline cache")}</strong>
+            <span>{t("Signs you out and clears saved tokens plus cached Daymap data.")}</span>
           </div>
           <button
             type="button"
@@ -3830,7 +3906,7 @@ export function Settings({
             disabled={clearingAll || demo}
           >
             <Icon name="archive" size={14} />
-            <span>{clearingAll ? "Clearing…" : "Clear all data"}</span>
+            <span>{clearingAll ? t("Clearing…") : t("Clear all data")}</span>
           </button>
         </div>
         {clearAllError && (
@@ -3843,15 +3919,16 @@ export function Settings({
 
       <section className="settings-card">
         <div className="settings-card-title">
-          <span>About</span>
+          <span>{t("About")}</span>
         </div>
         <strong className="about-title">
-          Daymap for {aboutPlatform} {updater.currentVersion}
+          {t("Daymap for {platform} {version}", {
+            platform: aboutPlatform,
+            version: updater.currentVersion,
+          })}
         </strong>
         <p className="settings-copy">
-          An unofficial native client that talks to your school&apos;s own Daymap service. It
-          is not affiliated with Daymap or your school. Everything you see comes from the
-          account you sign in with.
+          {t("An unofficial native client that talks to your school's own Daymap service. It is not affiliated with Daymap or your school. Everything you see comes from the account you sign in with.")}
         </p>
       </section>
 
@@ -3865,10 +3942,9 @@ export function Settings({
           <div className="modal-card confirm-modal" role="dialog" aria-modal="true">
             <div className="modal-head">
               <div>
-                <h2>Clear offline data?</h2>
+                <h2>{t("Clear offline data?")}</h2>
                 <p>
-                  Saved dashboard, messages, assignment details and timetable weeks will be
-                  removed from this computer. Your Daymap account and sign-in are not affected.
+                  {t("Saved dashboard, messages, assignment details and timetable weeks will be removed from this computer. Your Daymap account and sign-in are not affected.")}
                 </p>
               </div>
             </div>
@@ -3880,14 +3956,14 @@ export function Settings({
                   className="secondary-button"
                   onClick={() => setConfirmClearCache(false)}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button
                   type="button"
                   className="danger-button"
                   onClick={() => void clearCache()}
                 >
-                  Clear cache
+                  {t("Clear cache")}
                 </button>
               </div>
             </div>
@@ -3907,11 +3983,9 @@ export function Settings({
           <div className="modal-card confirm-modal" role="dialog" aria-modal="true">
             <div className="modal-head">
               <div>
-                <h2>Clear keychain and cache?</h2>
+                <h2>{t("Clear keychain and cache?")}</h2>
                 <p>
-                  This signs you out and removes your saved session from the operating system
-                  keychain. Offline dashboard, messages, timetable and assignment data will
-                  also be deleted. Your Daymap account is not affected.
+                  {t("This signs you out and removes your saved session from the operating system keychain. Offline dashboard, messages, timetable and assignment data will also be deleted. Your Daymap account is not affected.")}
                 </p>
               </div>
             </div>
@@ -3929,7 +4003,7 @@ export function Settings({
                   onClick={() => setConfirmClearAll(false)}
                   disabled={clearingAll}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button
                   type="button"
@@ -3937,7 +4011,7 @@ export function Settings({
                   onClick={() => void clearEverything()}
                   disabled={clearingAll}
                 >
-                  {clearingAll ? "Clearing…" : "Clear keychain and cache"}
+                  {clearingAll ? t("Clearing…") : t("Clear keychain and cache")}
                 </button>
               </div>
             </div>
@@ -3957,19 +4031,19 @@ export function Settings({
               <div>
                 <h2>
                   {demo
-                    ? "Exit sample data?"
+                    ? t("Exit sample data?")
                     : guest
-                      ? "Sign out of guest?"
+                      ? t("Sign out of guest?")
                       : canvasPortal
-                        ? "Sign out of Canvas?"
-                        : "Sign out of Daymap?"}
+                        ? t("Sign out of Canvas?")
+                        : t("Sign out of Daymap?")}
                 </h2>
                 <p>
                   {demo
-                    ? "This will close the sample dashboard."
+                    ? t("This will close the sample dashboard.")
                     : guest
-                      ? "Your guest session will end and nothing is kept."
-                      : "This account's saved sign-in will be removed. Other saved accounts stay signed in."}
+                      ? t("Your guest session will end and nothing is kept.")
+                      : t("This account's saved sign-in will be removed. Other saved accounts stay signed in.")}
                 </p>
               </div>
             </div>
@@ -3981,7 +4055,7 @@ export function Settings({
                   className="secondary-button"
                   onClick={() => setConfirmSignOut(false)}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 <button
                   type="button"
@@ -3991,7 +4065,7 @@ export function Settings({
                     onSignOut();
                   }}
                 >
-                  {demo ? "Exit preview" : "Sign Out"}
+                  {demo ? t("Exit preview") : t("Sign Out")}
                 </button>
               </div>
             </div>
@@ -4027,7 +4101,7 @@ function PersonColourRow({
         </span>
       </span>
       <ColourSwatches
-        label={`Colour for ${name}`}
+        label={t("Colour for {name}", { name })}
         value={colour}
         onPick={onPick}
       />

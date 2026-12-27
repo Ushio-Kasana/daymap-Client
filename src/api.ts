@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { t } from "./i18n";
 
 export { invoke, listen };
 
@@ -14,7 +15,7 @@ export function errorText(error: unknown): string {
     const message = (error as { message?: unknown }).message;
     if (typeof message === "string") return message;
   }
-  return "Something went wrong.";
+  return t("Something went wrong.");
 }
 
 /// The file name behind a picker result. Phones return URIs (content:// on

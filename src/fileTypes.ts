@@ -1,4 +1,5 @@
 import type { LocalProfile } from "./types";
+import { t } from "./i18n";
 
 // Files Daymap lists carry a small badge with their extension. Each kind of
 // file has its own colour, and the colours can be changed in Appearance. The
@@ -153,7 +154,7 @@ export function fileTypeFor(
   const custom = (extension ? overrides[extension] : "") || (group ? overrides[group.id] : "");
   return {
     extension,
-    label: extension ? extension.toUpperCase() : "FILE",
+    label: extension ? extension.toUpperCase() : t("FILE"),
     colour: custom || group?.colour || OTHER_FILE_COLOUR,
     group: group?.id ?? "",
   };

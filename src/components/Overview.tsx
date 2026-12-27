@@ -36,6 +36,7 @@ import {
   localDisplayName,
   taskTint,
 } from "../localProfile";
+import { formatNumber, t } from "../i18n";
 import { SenderLabel } from "./SenderLabel";
 
 /// Where a summary card or a row on Overview takes the user. AppShell turns
@@ -114,9 +115,9 @@ export function Overview({
         >
           {stats.includes("dueSoon") && (
             <StatCard
-              title="Due soon"
+              title={t("Due soon")}
               value={dueSoon.length}
-              detail="next 7 days"
+              detail={t("next 7 days")}
               icon="clock"
               tint="#2e66de"
               onClick={() => onOpen({ kind: "tasks", filter: "upcoming" })}
@@ -124,9 +125,9 @@ export function Overview({
           )}
           {stats.includes("overdue") && (
             <StatCard
-              title="Overdue"
+              title={t("Overdue")}
               value={overdue.length}
-              detail="need attention"
+              detail={t("need attention")}
               icon="warning"
               tint="#d94047"
               onClick={() => onOpen({ kind: "tasks", filter: "overdue" })}
@@ -134,9 +135,9 @@ export function Overview({
           )}
           {stats.includes("unread") && (
             <StatCard
-              title="Unread"
+              title={t("Unread")}
               value={unread.length}
-              detail="messages"
+              detail={t("messages")}
               icon="messages"
               tint="#eb8c21"
               onClick={() => onOpen({ kind: "messages" })}
@@ -144,9 +145,9 @@ export function Overview({
           )}
           {stats.includes("notices") && (
             <StatCard
-              title="Notices"
+              title={t("Notices")}
               value={dashboard.notices.length}
-              detail="school updates"
+              detail={t("school updates")}
               icon="notices"
               tint="#7b55d9"
               onClick={() => onOpen({ kind: "notices" })}
@@ -156,16 +157,14 @@ export function Overview({
       )}
 
       <div className="overview-columns">
-        <Card title="Up next" actionLabel="View all" onAction={() => goTo("tasks")}>
+        <Card title={t("Up next")} actionLabel={t("View all")} onAction={() => goTo("tasks")}>
           {obtaining && upcoming.length === 0 ? (
-            <p className="empty-copy">Obtaining tasks…</p>
+            <p className="empty-copy">{t("Obtaining tasks…")}</p>
           ) : upcoming.length === 0 ? (
             <p className="empty-copy">
               {overdue.length === 0
-                ? "No upcoming tasks. Enjoy the break."
-                : `Nothing due next — ${overdue.length} ${
-                    overdue.length === 1 ? "task is" : "tasks are"
-                  } overdue.`}
+                ? t("No upcoming tasks. Enjoy the break.")
+                : t("Nothing due next — {count} task overdue.", { count: overdue.length })}
             </p>
           ) : (
             <div className="compact-list">
@@ -182,11 +181,11 @@ export function Overview({
           )}
         </Card>
 
-        <Card title="Today" actionLabel="Timetable" onAction={() => goTo("timetable")}>
+        <Card title={t("Today")} actionLabel={t("Timetable")} onAction={() => goTo("timetable")}>
           {obtaining && todayLessons.length === 0 ? (
-            <p className="empty-copy">Obtaining lessons…</p>
+            <p className="empty-copy">{t("Obtaining lessons…")}</p>
           ) : todayLessons.length === 0 ? (
-            <p className="empty-copy">No lessons scheduled today.</p>
+            <p className="empty-copy">{t("No lessons scheduled today.")}</p>
           ) : (
             <div className="lesson-compact-list">
               {todayLessons.slice(0, 5).map((lesson) => (
@@ -199,8 +198,7 @@ export function Overview({
               ))}
               {todayLessons.length > 5 && (
                 <p className="empty-copy small">
-                  + {todayLessons.length - 5} more{" "}
-                  {todayLessons.length - 5 === 1 ? "lesson" : "lessons"}
+                  {t("+ {count} more lesson", { count: todayLessons.length - 5 })}
                 </p>
               )}
             </div>
@@ -208,11 +206,11 @@ export function Overview({
         </Card>
       </div>
 
-      <Card title="Latest messages" actionLabel="Inbox" onAction={() => goTo("messages")}>
+      <Card title={t("Latest messages")} actionLabel={t("Inbox")} onAction={() => goTo("messages")}>
         {obtaining && dashboard.messages.length === 0 ? (
-          <p className="empty-copy">Obtaining messages…</p>
+          <p className="empty-copy">{t("Obtaining messages…")}</p>
         ) : dashboard.messages.length === 0 ? (
-          <p className="empty-copy">No messages yet.</p>
+          <p className="empty-copy">{t("No messages yet.")}</p>
         ) : (
           <div className="message-list">
             {dashboard.messages.slice(0, 3).map((message) => (
@@ -251,7 +249,7 @@ function StatCard({
       <span className="stat-icon" style={{ color: tint, background: `${tint}1c` }}>
         <Icon name={icon} size={20} />
       </span>
-      <strong>{value}</strong>
+      <strong>{formatNumber(value)}</strong>
       <span className="stat-title">{title}</span>
       <small>{detail}</small>
     </button>
@@ -312,7 +310,7 @@ function CompactTask({
             const icon = classIconFor(profile, task.className, task.classCode);
             return icon ? <span className="class-icon">{icon}</span> : null;
           })()}
-          {classNameFor(profile, task.className, task.classCode) || "Assessment"}
+          {classNameFor(profile, task.className, task.classCode) || t("Assessment")}
         </small>
       </div>
       <span className={`task-time ${overdue ? "danger" : ""}`}>
@@ -347,7 +345,7 @@ function CompactLesson({
           <button
             type="button"
             className="lesson-title-button"
-            title={`Open ${displayTitle}`}
+            title={t("Open {name}", { name: displayTitle })}
             onClick={() => onOpenClass?.({ eventId: lesson.id, className: lesson.title })}
           >
             {icon && <span className="class-icon">{icon}</span>}
@@ -409,7 +407,7 @@ function MessageRow({
         </div>
         <strong title={subject}>{subject}</strong>
         <p title={stripHtml(message.text, 1_000) || undefined}>
-          {stripHtml(message.text, 150) || "No preview available."}
+          {stripHtml(message.text, 150) || t("No preview available.")}
         </p>
       </div>
     </button>
