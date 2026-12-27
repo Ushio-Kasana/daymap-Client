@@ -145,12 +145,12 @@ gradient from two to five colours, and saved gradients appear as extra tiles.
 
 ### Other languages
 
-The same sample data in each translated interface, with every page, the Appearance cards, the
-setup screen, the Canvas preview and all ten colour themes:
+The README in each translated language, with the same information and the screenshots in that
+language:
 
-| Language | Screenshot guide |
+| Language | README |
 | --- | --- |
-| English | [English](docs/languages/en.md) |
+| English | [English](README.md) |
 | Simplified Chinese | [简体中文](docs/languages/zh.md) |
 | Japanese | [日本語](docs/languages/ja.md) |
 | Hindi | [हिन्दी](docs/languages/hi.md) |
@@ -207,7 +207,7 @@ Working today:
   until you pick a language. A globe and language dropdown sit at the top of the sign-in
   screen, and a language picker is in Appearance; the choice is kept on the device. Dates, times and numbers follow the chosen language. Interface text, the
   setup screen, Canvas, update notices and frontend error messages are translated; error
-  messages returned by the Rust backend are still in English. Screenshot guides for each
+  messages returned by the Rust backend are still in English. Translated READMEs for each
   language are under [Other languages](#other-languages).
 - ✅ A sample-data preview mode for looking around without an account.
 - ✅ Early iPhone and Android builds of the same interface: a floating tab bar, one pane at a
@@ -496,7 +496,7 @@ Verified locally on macOS:
   sidebar, page headings, dates, times and numbers and kept the choice after a reload. All seven
   languages were checked on every page, the Appearance cards, the Canvas preview and the setup
   screen, which is reachable in the browser preview with **Exit preview**.
-- The README and language-page screenshots were captured from the browser preview in its
+- The README and translated README screenshots were captured from the browser preview in its
   sample-data mode at 1440×900, with one fixed random seed so every language and theme shows
   the same invented names, classes, tasks and messages. They cover every page, the setup
   screen, Canvas, Appearance and every preset theme in all seven languages. The setup screen

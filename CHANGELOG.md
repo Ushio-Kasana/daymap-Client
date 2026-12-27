@@ -9,7 +9,10 @@ All notable changes to Daymap Client are documented here. The format follows
 ### Changed
 
 - The README and the download and install guides now have a language row at the top that links
-  to the screenshot guide in each of the seven languages.
+  to the README in each of the seven languages.
+- The six language pages in `docs/languages/` are now full translations of the README, with the
+  screenshots in that language, instead of short screenshot guides. The root `README.md` is the
+  English page, so `docs/languages/en.md` is removed.
 
 ## [0.3.0] - 2026-12-27
 
