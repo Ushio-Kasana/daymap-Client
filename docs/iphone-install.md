@@ -1,5 +1,7 @@
 # Installing Daymap on iPhone
 
+**Languages:** English · [简体中文](languages/zh.md) · [日本語](languages/ja.md) · [हिन्दी](languages/hi.md) · [한국어](languages/ko.md) · [Русский](languages/ru.md) · [Deutsch](languages/de.md)
+
 The iPhone build is `Daymap.ipa` on the
 [latest release](https://github.com/Ushio-Kasana/daymap-Client/releases/latest) page. It is
 **unsigned**: iOS will not install it as downloaded, and there is no TestFlight or App Store

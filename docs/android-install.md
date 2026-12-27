@@ -1,5 +1,7 @@
 # Installing Daymap on Android
 
+**Languages:** English · [简体中文](languages/zh.md) · [日本語](languages/ja.md) · [हिन्दी](languages/hi.md) · [한국어](languages/ko.md) · [Русский](languages/ru.md) · [Deutsch](languages/de.md)
+
 > **The Android build may work on some phones but not others.** No Android device is confirmed
 > working yet. It installs, opens and signs in, but it is the least tested build Daymap has and
 > some things still do not behave the way they do on a desktop or an iPhone. Treat it as

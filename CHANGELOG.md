@@ -6,6 +6,11 @@ All notable changes to Daymap Client are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The README and the download and install guides now have a language row at the top that links
+  to the screenshot guide in each of the seven languages.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

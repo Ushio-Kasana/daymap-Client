@@ -1,5 +1,7 @@
 # Which file do I download?
 
+**Languages:** English · [简体中文](languages/zh.md) · [日本語](languages/ja.md) · [हिन्दी](languages/hi.md) · [한국어](languages/ko.md) · [Русский](languages/ru.md) · [Deutsch](languages/de.md)
+
 Every build is published on the [latest release](https://github.com/Ushio-Kasana/daymap-Client/releases/latest)
 page. The asset names carry the version and the architecture, for example
 `Daymap_0.2.0_aarch64.dmg`; pick the row below that matches your computer.

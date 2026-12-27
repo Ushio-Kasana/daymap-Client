@@ -4,6 +4,8 @@
   <img src="src-tauri/icons/app-icon.png" alt="Daymap app icon" width="128" />
 </p>
 
+**Languages:** English · [简体中文](docs/languages/zh.md) · [日本語](docs/languages/ja.md) · [हिन्दी](docs/languages/hi.md) · [한국어](docs/languages/ko.md) · [Русский](docs/languages/ru.md) · [Deutsch](docs/languages/de.md)
+
 A fast, unofficial client for **Daymap and Canvas LMS** on **macOS, Windows and Linux**, with
 early builds for **iPhone and Android**, built with Tauri, React and Rust.
 
